@@ -8,8 +8,6 @@ import {
   type TenantContext,
 } from '@acra/database';
 import {
-  type AddMemberRequest,
-  type AddMemberResponse,
   type AiProviderStatus,
   type Member,
   type Organization,
@@ -68,22 +66,6 @@ export class OrganizationsService {
     return (await this.store.listMembers(tenant(membership))).map(toMember);
   }
 
-  async addMember(
-    auth: AuthContext,
-    membership: MembershipContext,
-    input: AddMemberRequest,
-    meta: RequestMeta,
-  ): Promise<AddMemberResponse> {
-    assertCanAssign(membership.role, input.role);
-    const member = await mapErrors(() => this.store.addMember(tenant(membership), input, audit(auth, meta)));
-    // Only genuinely new people get an invitation link. An existing account (or one invited by another
-    // organization) is never given a link here: whoever holds it could set that account's password.
-    const setupLink = (await this.mayIssueInvitation(member))
-      ? await this.auth.issueSetupLink(member.userId, 'INVITE', auth.userId)
-      : null;
-    return { member: toMember(member), setupLink };
-  }
-
   async updateRole(
     auth: AuthContext,
     membership: MembershipContext,
@@ -106,7 +88,9 @@ export class OrganizationsService {
   }
 
   /**
-   * Re-sends an invitation link. Organization admins cannot reset passwords of existing accounts:
+   * Re-issues a password setup link for a member created before Phase 9 who never set a password.
+   * New people join through invitations instead (ADR-042). Organization admins cannot reset passwords of
+   * existing accounts:
    * identities are platform-wide, so that would let the admin of any organization take over an
    * account that also belongs to other organizations. Resets are an operator action
    * (admin CLI `users-setup-link`) until e-mail delivery lets users reset their own password.

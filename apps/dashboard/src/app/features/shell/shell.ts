@@ -31,6 +31,19 @@ import { Icon } from '../../shared/ui/icon';
           </label>
         }
         <nav aria-label="Account" class="account-nav">
+          @if (pendingInvitations() > 0) {
+            <a
+              routerLink="/invitations"
+              routerLinkActive="active"
+              ariaCurrentWhenActive="page"
+              data-testid="invitations-link"
+            >
+              <acr-icon name="inbox" [size]="16" /><span class="nav-text">Invitations</span>
+              <span class="count" [attr.aria-label]="pendingInvitations() + ' pending'">{{
+                pendingInvitations()
+              }}</span>
+            </a>
+          }
           <a routerLink="/organizations/new" routerLinkActive="active" ariaCurrentWhenActive="page">
             <acr-icon name="plus" [size]="16" /><span class="nav-text">New organization</span>
           </a>
@@ -61,6 +74,7 @@ export class Shell {
 
   protected readonly user = this.session.user;
   protected readonly memberships = this.session.memberships;
+  protected readonly pendingInvitations = this.session.pendingInvitations;
   protected readonly initials = computed(() =>
     (this.user()?.displayName ?? '')
       .split(/\s+/)

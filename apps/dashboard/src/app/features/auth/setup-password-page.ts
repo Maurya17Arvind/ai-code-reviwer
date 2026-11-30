@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router';
 import { errorMessage } from '../../core/api/api-error';
 import { SessionStore } from '../../core/auth/session.store';
 import { Icon } from '../../shared/ui/icon';
+import { readFragmentToken } from './fragment-token';
 import { PASSWORD_MIN_LENGTH, passwordsMatch } from './password-match';
 
 /**
@@ -96,11 +97,4 @@ export class SetupPasswordPage {
       this.submitting.set(false);
     }
   }
-}
-
-function readFragmentToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  const match = /(?:^#|&)token=([A-Za-z0-9_-]{20,200})/.exec(window.location.hash);
-  if (match) history.replaceState(null, '', window.location.pathname);
-  return match?.[1] ?? null;
 }

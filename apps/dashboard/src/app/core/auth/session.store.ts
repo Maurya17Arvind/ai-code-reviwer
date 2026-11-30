@@ -35,6 +35,8 @@ export class SessionStore {
   });
   readonly user = computed(() => this.session()?.user ?? null);
   readonly memberships = computed<readonly Membership[]>(() => this.session()?.memberships ?? []);
+  /** Pending invitations addressed to the signed-in account (ADR-042). */
+  readonly pendingInvitations = computed(() => this.session()?.pendingInvitations ?? 0);
   readonly csrfToken = computed(() => this.session()?.csrfToken ?? null);
 
   /** Resolves the session once per page load (guards await this). */

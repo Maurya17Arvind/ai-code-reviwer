@@ -1,4 +1,4 @@
-import { type AuthStore } from '@acra/database';
+import { type AuthStore, type InvitationStore } from '@acra/database';
 import { type MailQueueProducer, type SendMailJob } from '@acra/queue';
 import { HttpException, NotFoundException } from '@nestjs/common';
 import { ApiConfigSchema } from '../api-config';
@@ -34,6 +34,7 @@ function setup(mailEnabled = true) {
     config,
     new RateLimiter(null),
     mail as unknown as MailQueueProducer,
+    { countForEmail: async () => 0 } as unknown as InvitationStore,
   );
   return { service, store, jobs, audits };
 }

@@ -2,7 +2,6 @@ import { loadEnv } from '@acra/configuration';
 import { ApprovalStore, AuthStore, createPrismaClient, type PrismaClient } from '@acra/database';
 import { generateMasterKey } from '@acra/security';
 import {
-  AddMemberResponseSchema,
   AnalyticsResponseSchema,
   ApiErrorSchema,
   ApprovalDetailSchema,
@@ -11,7 +10,11 @@ import {
   FindingDetailSchema,
   FindingSummarySchema,
   FixDetailSchema,
+  InvitationLookupResponseSchema,
+  InvitationSchema,
+  InvitationSentResponseSchema,
   MemberSchema,
+  MyInvitationSchema,
   OrganizationSchema,
   OrganizationSettingsSchema,
   pageOf,
@@ -95,6 +98,9 @@ describe('Dashboard API (integration: PostgreSQL + Redis)', () => {
       CREDENTIALS_MASTER_KEY: generateMasterKey(),
       GITLAB_ALLOWED_HOSTS: '127.0.0.1',
       GITLAB_ALLOW_PRIVATE_NETWORK: 'true',
+      // Invitation links are returned to the admin (no mail), whatever the local .env says.
+      MAIL_ENABLED: 'false',
+      SIGNUP_ENABLED: 'false',
     });
     app = await NestFactory.create(AppModule.forRoot(config), APP_OPTIONS);
     configureApp(app, config);
@@ -211,113 +217,178 @@ describe('Dashboard API (integration: PostgreSQL + Redis)', () => {
       expect((await outsider.request('PUT', `/organizations/${orgId}/settings`, {})).status).toBe(404);
     });
 
-    it('invites a member with a single-use setup link', async () => {
-      const email = `member-${run}@example.com`;
-      const result = await owner.request('POST', `/organizations/${orgId}/members`, {
-        email,
-        displayName: 'New Member',
-        role: 'MEMBER',
+    /** Invites an address and accepts through the link as a new account (mail is off: the link is returned). */
+    async function inviteAndJoin(email: string, role: 'ADMIN' | 'MEMBER' | 'VIEWER', name: string) {
+      const sent = InvitationSentResponseSchema.parse(
+        (await owner.request('POST', `/organizations/${orgId}/invitations`, { email, role })).body,
+      );
+      const token = sent.link?.inviteUrl.split('#token=')[1] ?? '';
+      const accepted = await new Client(baseUrl).request('POST', '/invitations/accept-new', {
+        token,
+        displayName: name,
+        password: PASSWORD,
       });
+      expect(accepted.status).toBe(200);
+      const members = z.array(MemberSchema).parse((await owner.request('GET', `/organizations/${orgId}/members`)).body);
+      const member = members.find((m) => m.email === email);
+      if (!member) throw new Error(`${email} did not join`);
+      return member;
+    }
+
+    it('invites a new person; the membership starts only when they accept through the link', async () => {
+      const email = `member-${run}@example.com`;
+      const result = await owner.request('POST', `/organizations/${orgId}/invitations`, { email, role: 'MEMBER' });
       expect(result.status).toBe(201);
-      const { member, setupLink } = AddMemberResponseSchema.parse(result.body);
-      memberId = member.id;
-      expect(member.hasPassword).toBe(false);
-      expect(setupLink?.setupUrl).toMatch(/^https:\/\/dashboard\.example\/setup-password#token=[A-Za-z0-9_-]{43}$/);
-      const token = setupLink?.setupUrl.split('#token=')[1] ?? '';
+      const sent = InvitationSentResponseSchema.parse(result.body);
+      expect(sent.emailed).toBe(false);
+      expect(sent.link?.inviteUrl).toMatch(
+        /^https:\/\/dashboard\.example\/invitations\/accept#token=[A-Za-z0-9_-]{43}$/,
+      );
+      const token = sent.link?.inviteUrl.split('#token=')[1] ?? '';
+      // Not a member yet: only a pending invitation.
+      const before = z.array(MemberSchema).parse((await owner.request('GET', `/organizations/${orgId}/members`)).body);
+      expect(before.some((m) => m.email === email)).toBe(false);
+      const pending = z
+        .array(InvitationSchema)
+        .parse((await owner.request('GET', `/organizations/${orgId}/invitations`)).body);
+      expect(pending).toEqual([expect.objectContaining({ email, role: 'MEMBER', inviterName: 'Owner' })]);
 
       const anonymous = new Client(baseUrl);
-      expect((await anonymous.request('POST', '/auth/setup-password', { token, password: 'short' })).status).toBe(400);
-      expect((await anonymous.request('POST', '/auth/setup-password', { token, password: PASSWORD })).status).toBe(204);
-      expect((await anonymous.request('POST', '/auth/setup-password', { token, password: PASSWORD })).status).toBe(401);
+      const lookup = InvitationLookupResponseSchema.parse(
+        (await anonymous.request('POST', '/invitations/lookup', { token })).body,
+      );
+      expect(lookup).toMatchObject({ organizationName: 'Acme Dashboard', role: 'MEMBER', next: 'create_account' });
+      const join = (password: string) =>
+        anonymous.request('POST', '/invitations/accept-new', { token, displayName: 'New Member', password });
+      expect((await join('short')).status).toBe(400);
+      expect((await join(PASSWORD)).status).toBe(200);
+      expect((await join(PASSWORD)).status).toBe(404); // single use
+      expect((await anonymous.request('POST', '/invitations/lookup', { token })).status).toBe(404);
+
+      const user = await prisma.user.findFirstOrThrow({ where: { email } });
+      expect(user.emailVerifiedAt).toBeNull(); // the link was shown to the admin, not e-mailed
+      const after = z.array(MemberSchema).parse((await owner.request('GET', `/organizations/${orgId}/members`)).body);
+      const member = after.find((m) => m.email === email);
+      expect(member).toMatchObject({ role: 'MEMBER', hasPassword: true, displayName: 'New Member' });
+      memberId = member?.id ?? '';
 
       memberClient = new Client(baseUrl);
       expect((await memberClient.login(email)).status).toBe(200);
-      const duplicate = await owner.request('POST', `/organizations/${orgId}/members`, {
-        email,
-        displayName: 'Again',
-        role: 'VIEWER',
-      });
-      expect(duplicate.status).toBe(409);
+      const again = await owner.request('POST', `/organizations/${orgId}/invitations`, { email, role: 'VIEWER' });
+      expect(again.status).toBe(409);
     });
 
-    it('never lets an organization admin take over an existing account (setup/reset links)', async () => {
-      // An attacker with their own organization adds the owner's e-mail and asks for a link.
+    it('never adds an existing account without its consent, and never lets a link replace its password', async () => {
       const attacker = new Client(baseUrl);
       await attacker.login(outsiderEmail);
       const attackerOrg = OrganizationSchema.parse(
         (await attacker.request('POST', '/organizations', { name: 'Attacker', slug: `atk-${run}` })).body,
       );
-      const added = AddMemberResponseSchema.parse(
-        (
-          await attacker.request('POST', `/organizations/${attackerOrg.id}/members`, {
-            email: ownerEmail,
-            displayName: 'Victim',
-            role: 'VIEWER',
-          })
-        ).body,
-      );
-      expect(added.setupLink).toBeNull();
-      const reset = await attacker.request(
-        'POST',
-        `/organizations/${attackerOrg.id}/members/${added.member.id}/setup-link`,
-      );
-      expect(reset.status).toBe(403);
-      expect(await prisma.userSetupToken.count({ where: { user: { email: ownerEmail } } })).toBe(0);
+      const invite = () =>
+        attacker.request('POST', `/organizations/${attackerOrg.id}/invitations`, { email: ownerEmail, role: 'VIEWER' });
+      const sent = InvitationSentResponseSchema.parse((await invite()).body);
+      const token = sent.link?.inviteUrl.split('#token=')[1] ?? '';
 
-      // A person with a pending invitation from another organization cannot be hijacked either.
-      const pendingEmail = `pending-${run}@example.com`;
-      await owner.request('POST', `/organizations/${orgId}/members`, {
-        email: pendingEmail,
-        displayName: 'Pending',
-        role: 'VIEWER',
-      });
-      const hijack = AddMemberResponseSchema.parse(
-        (
-          await attacker.request('POST', `/organizations/${attackerOrg.id}/members`, {
-            email: pendingEmail,
-            displayName: 'Pending',
-            role: 'VIEWER',
-          })
-        ).body,
+      // The link holder learns the address must sign in, and cannot set a password with it.
+      const anonymous = new Client(baseUrl);
+      const lookup = InvitationLookupResponseSchema.parse(
+        (await anonymous.request('POST', '/invitations/lookup', { token })).body,
       );
-      expect(hijack.setupLink).toBeNull();
+      expect(lookup.next).toBe('sign_in');
+      const takeover = await anonymous.request('POST', '/invitations/accept-new', {
+        token,
+        displayName: 'Hijacked',
+        password: 'attacker chosen password',
+      });
+      expect(takeover.status).toBe(409);
+      expect((await new Client(baseUrl).login(ownerEmail)).status).toBe(200); // password unchanged
+      expect(await prisma.userSetupToken.count({ where: { user: { email: ownerEmail } } })).toBe(0);
+      expect((await owner.request('GET', `/organizations/${attackerOrg.id}`)).status).toBe(404); // not a member
+
+      // The owner sees the invitation and declines it.
+      const session = SessionResponseSchema.parse((await owner.request('GET', '/auth/session')).body);
+      expect(session.pendingInvitations).toBe(1);
+      const mine = z.array(MyInvitationSchema).parse((await owner.request('GET', '/invitations')).body);
+      expect(mine).toEqual([expect.objectContaining({ organizationName: 'Attacker', role: 'VIEWER' })]);
+      // Nobody else can answer it for them.
+      const firstId = mine[0]?.id ?? '';
+      expect((await memberClient.request('POST', `/invitations/${firstId}/accept`)).status).toBe(404);
+      expect((await owner.request('POST', `/invitations/${firstId}/decline`)).status).toBe(204);
+      expect((await owner.request('POST', `/invitations/${firstId}/accept`)).status).toBe(404);
+      expect(z.array(MyInvitationSchema).parse((await owner.request('GET', '/invitations')).body)).toEqual([]);
+
+      // Accepting a new invitation is the only way in.
+      await invite();
+      const [second] = z.array(MyInvitationSchema).parse((await owner.request('GET', '/invitations')).body);
+      expect((await owner.request('POST', `/invitations/${second?.id}/accept`)).status).toBe(200);
+      expect((await owner.request('GET', `/organizations/${attackerOrg.id}`)).status).toBe(200);
+      // Even as a member, the attacker's organization cannot issue a reset link for the owner's account.
+      const members = z
+        .array(MemberSchema)
+        .parse((await attacker.request('GET', `/organizations/${attackerOrg.id}/members`)).body);
+      const ownerThere = members.find((m) => m.email === ownerEmail);
       expect(
-        (await attacker.request('POST', `/organizations/${attackerOrg.id}/members/${hijack.member.id}/setup-link`))
+        (await attacker.request('POST', `/organizations/${attackerOrg.id}/members/${ownerThere?.id}/setup-link`))
           .status,
       ).toBe(403);
+      // Clean up: the attacker's organization removes the owner again.
+      expect(
+        (await attacker.request('DELETE', `/organizations/${attackerOrg.id}/members/${ownerThere?.id}`)).status,
+      ).toBe(204);
     });
 
-    it('enforces roles: members cannot manage members or settings', async () => {
+    it('resending voids the earlier link, and revoking voids the invitation', async () => {
+      const email = `resend-${run}@example.com`;
+      const first = InvitationSentResponseSchema.parse(
+        (await owner.request('POST', `/organizations/${orgId}/invitations`, { email, role: 'VIEWER' })).body,
+      );
+      const id = first.invitation.id;
+      const second = InvitationSentResponseSchema.parse(
+        (await owner.request('POST', `/organizations/${orgId}/invitations/${id}/resend`)).body,
+      );
+      const tokenOf = (s: typeof first) => s.link?.inviteUrl.split('#token=')[1] ?? '';
+      const anonymous = new Client(baseUrl);
+      expect((await anonymous.request('POST', '/invitations/lookup', { token: tokenOf(first) })).status).toBe(404);
+      expect((await anonymous.request('POST', '/invitations/lookup', { token: tokenOf(second) })).status).toBe(200);
+      expect((await owner.request('DELETE', `/organizations/${orgId}/invitations/${id}`)).status).toBe(204);
+      expect((await anonymous.request('POST', '/invitations/lookup', { token: tokenOf(second) })).status).toBe(404);
+      expect((await owner.request('DELETE', `/organizations/${orgId}/invitations/${id}`)).status).toBe(404);
+      const actions = await prisma.auditLog.findMany({
+        where: { organizationId: orgId, targetId: id },
+        orderBy: { createdAt: 'asc' },
+      });
+      expect(actions.map((a) => a.action)).toEqual(['invitation.created', 'invitation.resent', 'invitation.revoked']);
+    });
+
+    it('enforces roles: members cannot invite, see invitations or manage settings', async () => {
       expect((await memberClient.request('GET', `/organizations/${orgId}/members`)).status).toBe(200);
-      const add = await memberClient.request('POST', `/organizations/${orgId}/members`, {
+      const invite = await memberClient.request('POST', `/organizations/${orgId}/invitations`, {
         email: `x-${run}@example.com`,
-        displayName: 'X',
         role: 'VIEWER',
       });
-      expect(add.status).toBe(403);
+      expect(invite.status).toBe(403);
+      expect((await memberClient.request('GET', `/organizations/${orgId}/invitations`)).status).toBe(403);
       expect((await memberClient.request('PUT', `/organizations/${orgId}/settings`, {})).status).toBe(403);
       expect((await memberClient.request('GET', `/organizations/${orgId}/audit-logs`)).status).toBe(403);
     });
 
-    it('only owners manage owners and nobody edits their own membership', async () => {
+    it('only owners manage or invite owners and nobody edits their own membership', async () => {
       const members = z.array(MemberSchema).parse((await owner.request('GET', `/organizations/${orgId}/members`)).body);
       const ownerMember = members.find((m) => m.email === ownerEmail);
       if (!ownerMember) throw new Error('owner missing');
       expect(ownerMember.role).toBe('OWNER');
-      const viewer = AddMemberResponseSchema.parse(
-        (
-          await owner.request('POST', `/organizations/${orgId}/members`, {
-            email: `viewer-${run}@example.com`,
-            displayName: 'Viewer',
-            role: 'VIEWER',
-          })
-        ).body,
-      ).member;
+      const viewer = await inviteAndJoin(`viewer-${run}@example.com`, 'VIEWER', 'Viewer');
       const promote = await owner.request('PATCH', `/organizations/${orgId}/members/${memberId}`, { role: 'ADMIN' });
       expect(MemberSchema.parse(promote.body).role).toBe('ADMIN');
 
       const messageOf = (r: { body: unknown }) => ApiErrorSchema.parse(r.body).message;
-      // An ADMIN manages members but never owners.
+      // An ADMIN manages and invites members but never owners.
+      const inviteOwner = await memberClient.request('POST', `/organizations/${orgId}/invitations`, {
+        email: `owner2-${run}@example.com`,
+        role: 'OWNER',
+      });
+      expect(inviteOwner.status).toBe(403);
+      expect(messageOf(inviteOwner)).toBe('Only an owner can invite owners');
       const toOwner = await memberClient.request('PATCH', `/organizations/${orgId}/members/${viewer.id}`, {
         role: 'OWNER',
       });

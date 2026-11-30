@@ -1,7 +1,7 @@
 // Browser-safe: `zod/mini` keeps dashboard bundles small.
 import { OrganizationRoleSchema, SeveritySchema } from '@acra/shared-types';
 import * as z from 'zod/mini';
-import { EmailSchema } from './auth';
+import { EmailSchema, PasswordSchema } from './auth';
 import { NullableTimestampSchema, TimestampSchema } from './common';
 
 export const OrganizationSlugSchema = z
@@ -43,13 +43,6 @@ export const MemberSchema = z.object({
 });
 export type Member = z.infer<typeof MemberSchema>;
 
-export const AddMemberRequestSchema = z.object({
-  email: EmailSchema,
-  displayName: NameSchema,
-  role: OrganizationRoleSchema,
-});
-export type AddMemberRequest = z.infer<typeof AddMemberRequestSchema>;
-
 export const UpdateMemberRequestSchema = z.object({ role: OrganizationRoleSchema });
 export type UpdateMemberRequest = z.infer<typeof UpdateMemberRequestSchema>;
 
@@ -57,8 +50,68 @@ export type UpdateMemberRequest = z.infer<typeof UpdateMemberRequestSchema>;
 export const SetupLinkSchema = z.object({ setupUrl: z.string(), expiresAt: TimestampSchema });
 export type SetupLink = z.infer<typeof SetupLinkSchema>;
 
-export const AddMemberResponseSchema = z.object({ member: MemberSchema, setupLink: z.nullable(SetupLinkSchema) });
-export type AddMemberResponse = z.infer<typeof AddMemberResponseSchema>;
+// ---------------- invitations (Phase 9, ADR-042) ----------------
+
+/** A pending invitation as the organization's admins see it. */
+export const InvitationSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  role: OrganizationRoleSchema,
+  inviterName: z.string(),
+  createdAt: TimestampSchema,
+  expiresAt: TimestampSchema,
+});
+export type Invitation = z.infer<typeof InvitationSchema>;
+
+export const CreateInvitationRequestSchema = z.object({ email: EmailSchema, role: OrganizationRoleSchema });
+export type CreateInvitationRequest = z.infer<typeof CreateInvitationRequestSchema>;
+
+/** One-time invitation link, returned only when mail is not configured. Shown once; only its hash is stored. */
+export const InvitationLinkSchema = z.object({ inviteUrl: z.string(), expiresAt: TimestampSchema });
+export type InvitationLink = z.infer<typeof InvitationLinkSchema>;
+
+/** Creating or resending: e-mailed by the platform, or a link for the admin to share. */
+export const InvitationSentResponseSchema = z.object({
+  invitation: InvitationSchema,
+  emailed: z.boolean(),
+  link: z.nullable(InvitationLinkSchema),
+});
+export type InvitationSentResponse = z.infer<typeof InvitationSentResponseSchema>;
+
+/** A pending invitation addressed to the signed-in account. */
+export const MyInvitationSchema = z.object({
+  id: z.string(),
+  organizationName: z.string(),
+  role: OrganizationRoleSchema,
+  inviterName: z.string(),
+  expiresAt: TimestampSchema,
+});
+export type MyInvitation = z.infer<typeof MyInvitationSchema>;
+
+/** The link token travels in the request body, never in a URL. */
+export const InvitationTokenRequestSchema = z.object({ token: z.string().check(z.minLength(20), z.maxLength(200)) });
+export type InvitationTokenRequest = z.infer<typeof InvitationTokenRequestSchema>;
+
+export const InvitationLookupResponseSchema = z.object({
+  organizationName: z.string(),
+  role: OrganizationRoleSchema,
+  inviterName: z.string(),
+  email: z.string(),
+  expiresAt: TimestampSchema,
+  /** `create_account`: choose a name and password here. `sign_in`: the address has an account; sign in to accept. */
+  next: z.enum(['create_account', 'sign_in']),
+});
+export type InvitationLookupResponse = z.infer<typeof InvitationLookupResponseSchema>;
+
+export const AcceptInvitationNewAccountRequestSchema = z.object({
+  token: z.string().check(z.minLength(20), z.maxLength(200)),
+  displayName: NameSchema,
+  password: PasswordSchema,
+});
+export type AcceptInvitationNewAccountRequest = z.infer<typeof AcceptInvitationNewAccountRequestSchema>;
+
+export const AcceptInvitationResponseSchema = z.object({ organizationId: z.string() });
+export type AcceptInvitationResponse = z.infer<typeof AcceptInvitationResponseSchema>;
 
 /**
  * Organization review policy. It can only make a repository's ai-review.yaml stricter: a provider

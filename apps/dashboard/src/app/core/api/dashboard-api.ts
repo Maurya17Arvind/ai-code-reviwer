@@ -1,9 +1,9 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import {
-  type AddMemberRequest,
-  type AddMemberResponse,
-  AddMemberResponseSchema,
+  type AcceptInvitationNewAccountRequest,
+  type AcceptInvitationResponse,
+  AcceptInvitationResponseSchema,
   type ApprovalDecisionResponse,
   ApprovalDecisionResponseSchema,
   type ApprovalDetail,
@@ -12,9 +12,14 @@ import {
   type ConnectGitLabResponse,
   ConnectGitLabResponseSchema,
   type CreateApprovalRequest,
+  type CreateInvitationRequest,
   type CreateOrganizationRequest,
   type FindingDetail,
   FindingDetailSchema,
+  type InvitationLookupResponse,
+  InvitationLookupResponseSchema,
+  type InvitationSentResponse,
+  InvitationSentResponseSchema,
   type Member,
   MemberSchema,
   type Organization,
@@ -85,8 +90,50 @@ export class DashboardApi {
     return this.send('PATCH', this.orgUrl(orgId), { name }, OrganizationSchema);
   }
 
-  addMember(orgId: string, input: AddMemberRequest): Promise<AddMemberResponse> {
-    return this.send('POST', this.orgUrl(orgId, '/members'), input, AddMemberResponseSchema);
+  // ---------------- invitations (ADR-042) ----------------
+
+  invite(orgId: string, input: CreateInvitationRequest): Promise<InvitationSentResponse> {
+    return this.send('POST', this.orgUrl(orgId, '/invitations'), input, InvitationSentResponseSchema);
+  }
+
+  resendInvitation(orgId: string, invitationId: string): Promise<InvitationSentResponse> {
+    return this.send(
+      'POST',
+      this.orgUrl(orgId, `/invitations/${invitationId}/resend`),
+      {},
+      InvitationSentResponseSchema,
+    );
+  }
+
+  revokeInvitation(orgId: string, invitationId: string): Promise<void> {
+    return this.sendNoContent('DELETE', this.orgUrl(orgId, `/invitations/${invitationId}`));
+  }
+
+  /** URL of the signed-in account's own pending invitations (for httpResource). */
+  get myInvitationsUrl(): string {
+    return `${this.baseUrl}/v1/invitations`;
+  }
+
+  acceptInvitation(invitationId: string): Promise<AcceptInvitationResponse> {
+    return this.send(
+      'POST',
+      `${this.baseUrl}/v1/invitations/${invitationId}/accept`,
+      {},
+      AcceptInvitationResponseSchema,
+    );
+  }
+
+  declineInvitation(invitationId: string): Promise<void> {
+    return this.sendNoContent('POST', `${this.baseUrl}/v1/invitations/${invitationId}/decline`, {});
+  }
+
+  /** The token travels in the body, never in a URL. */
+  lookupInvitation(token: string): Promise<InvitationLookupResponse> {
+    return this.send('POST', `${this.baseUrl}/v1/invitations/lookup`, { token }, InvitationLookupResponseSchema);
+  }
+
+  acceptInvitationWithNewAccount(input: AcceptInvitationNewAccountRequest): Promise<AcceptInvitationResponse> {
+    return this.send('POST', `${this.baseUrl}/v1/invitations/accept-new`, input, AcceptInvitationResponseSchema);
   }
 
   updateMemberRole(orgId: string, memberId: string, role: OrganizationRole): Promise<Member> {

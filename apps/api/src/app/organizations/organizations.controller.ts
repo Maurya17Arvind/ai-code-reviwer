@@ -1,7 +1,4 @@
 import {
-  type AddMemberRequest,
-  AddMemberRequestSchema,
-  type AddMemberResponse,
   type AiProviderStatus,
   type CreateOrganizationRequest,
   CreateOrganizationRequestSchema,
@@ -70,17 +67,6 @@ export class OrganizationController {
   @Get('members')
   listMembers(@CurrentMembership() membership: MembershipContext): Promise<Member[]> {
     return this.organizations.listMembers(membership);
-  }
-
-  @Post('members')
-  @MinRole('ADMIN')
-  addMember(
-    @CurrentAuth() auth: AuthContext,
-    @CurrentMembership() membership: MembershipContext,
-    @Body(zod(AddMemberRequestSchema)) body: AddMemberRequest,
-    @RequestMeta() meta: Meta,
-  ): Promise<AddMemberResponse> {
-    return this.organizations.addMember(auth, membership, body, meta);
   }
 
   @Patch('members/:memberId')

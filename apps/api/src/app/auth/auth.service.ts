@@ -1,4 +1,4 @@
-import { AuthStore } from '@acra/database';
+import { AuthStore, InvitationStore } from '@acra/database';
 import { MailQueueProducer } from '@acra/queue';
 import { generateToken, hashToken } from '@acra/security';
 import { type SessionResponse } from '@acra/shared-contracts';
@@ -61,6 +61,7 @@ export class AuthService {
     @Inject(API_CONFIG) private readonly config: ApiConfig,
     @Inject(RATE_LIMITER) private readonly limits: RateLimiter,
     @Inject(MailQueueProducer) private readonly mail: MailQueueProducer,
+    @Inject(InvitationStore) private readonly invitations: InvitationStore,
   ) {}
 
   /** Whether features that depend on transactional mail are offered (ADR-040). */
@@ -193,6 +194,7 @@ export class AuthService {
         emailVerifiedAt: user.emailVerifiedAt?.toISOString() ?? null,
       },
       memberships: await this.store.memberships(user.userId),
+      pendingInvitations: await this.invitations.countForEmail(user.email),
       csrfToken: csrfTokenFor(token),
     };
   }

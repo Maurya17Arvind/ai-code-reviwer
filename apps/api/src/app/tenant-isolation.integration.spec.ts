@@ -21,6 +21,9 @@ const PUBLIC_ROUTES = new Set([
   // Phase 9: self-service password reset (always 202, rate limited) and the features it depends on.
   'POST /api/v1/auth/password-reset',
   'POST /api/v1/auth/signup',
+  // Phase 9: invitation links (token in the body; ADR-042).
+  'POST /api/v1/invitations/lookup',
+  'POST /api/v1/invitations/accept-new',
   'GET /api/v1/auth/features',
 ]);
 

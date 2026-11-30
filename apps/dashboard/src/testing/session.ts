@@ -11,6 +11,7 @@ export function sessionFixture(role: OrganizationRole = 'OWNER'): SessionRespons
   return {
     user: { id: 'u1', email: 'owner@example.com', displayName: 'Owner', lastLoginAt: null, emailVerifiedAt: null },
     memberships: [{ organizationId: ORG_ID, slug: 'acme', name: 'Acme', role }],
+    pendingInvitations: 0,
     csrfToken: CSRF,
   };
 }

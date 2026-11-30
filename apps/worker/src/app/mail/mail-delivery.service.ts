@@ -1,13 +1,15 @@
-import { AuthStore } from '@acra/database';
+import { AuthStore, InvitationStore } from '@acra/database';
 import {
   accountExistsMail,
+  invitationMail,
+  type MailAddress,
   type MailDeliveryError,
   type Mailer,
   passwordResetMail,
   type RenderedMail,
   signupVerificationMail,
 } from '@acra/mail';
-import { type MailPurpose, type SendMailJob } from '@acra/queue';
+import { type SendMailJob, type UserMailPurpose } from '@acra/queue';
 import { generateToken, hashToken } from '@acra/security';
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { MAIL_SETTINGS, MAILER, type WorkerMailSettings } from '../worker-config';
@@ -17,12 +19,27 @@ export const RESET_LINK_TTL_MS = 2 * 3_600_000;
 /** Sign-up links (ADR-041) give a day: the person is waiting for them, but may finish later. */
 export const SIGNUP_LINK_TTL_MS = 24 * 3_600_000;
 
+type SkipReason = 'mail_disabled' | 'user_not_found' | 'invitation_not_pending';
+
 export type MailOutcome =
-  | { readonly status: 'sent'; readonly messageId: string }
-  | { readonly status: 'skipped'; readonly reason: 'mail_disabled' | 'user_not_found' };
+  { readonly status: 'sent'; readonly messageId: string } | { readonly status: 'skipped'; readonly reason: SkipReason };
+
+const ROLE_LABELS: Readonly<Record<string, string>> = {
+  OWNER: 'Owner',
+  ADMIN: 'Admin',
+  MEMBER: 'Member',
+  VIEWER: 'Viewer',
+};
+
+/** A rendered message, its recipient, and the account it concerns (if any) for the audit log. */
+interface Prepared {
+  readonly to: MailAddress;
+  readonly content: RenderedMail;
+  readonly userId: string | null;
+}
 
 /**
- * Delivers transactional mail from ids only (ADR-040). Re-loads the user, mints any single-use token
+ * Delivers transactional mail from ids only (ADR-040). Re-loads the records, mints any single-use token
  * here (only its hash is stored), renders the template and sends it. The raw token exists only in this
  * function and in the message; it is never logged, returned or written anywhere else.
  */
@@ -32,6 +49,7 @@ export class MailDeliveryService implements OnModuleDestroy {
 
   constructor(
     @Inject(AuthStore) private readonly store: AuthStore,
+    @Inject(InvitationStore) private readonly invitations: InvitationStore,
     @Inject(MAILER) private readonly mailer: Mailer | null,
     @Inject(MAIL_SETTINGS) private readonly settings: WorkerMailSettings | null,
   ) {}
@@ -42,17 +60,24 @@ export class MailDeliveryService implements OnModuleDestroy {
       this.logger.warn({ purpose: job.purpose, correlationId: job.correlationId }, 'Mail is not configured');
       return this.skipped(job, 'mail_disabled');
     }
-    const user = await this.store.findUserById(job.userId);
-    if (!user) return this.skipped(job, 'user_not_found');
+    const prepared =
+      job.purpose === 'invitation'
+        ? await this.prepareInvitation(job.invitationId, this.settings, now)
+        : await this.prepareForUser(job.purpose, job.userId, this.settings, now);
+    if ('skip' in prepared) return this.skipped(job, prepared.skip);
 
-    const content = await this.render(job.purpose, user, this.settings, now);
-    const receipt = await this.mailer.send({ to: { address: user.email, name: user.displayName }, ...content });
+    const receipt = await this.mailer.send({ to: prepared.to, ...prepared.content });
     await this.store.audit({
       action: 'mail.sent',
-      userId: user.id,
+      userId: prepared.userId,
       actor: 'system',
       requestId: job.requestId,
-      metadata: { purpose: job.purpose, correlationId: job.correlationId, messageId: receipt.messageId },
+      metadata: {
+        ...subjectOf(job),
+        purpose: job.purpose,
+        correlationId: job.correlationId,
+        messageId: receipt.messageId,
+      },
     });
     this.logger.log({ purpose: job.purpose, correlationId: job.correlationId }, 'Mail sent');
     return { status: 'sent', messageId: receipt.messageId };
@@ -62,10 +87,11 @@ export class MailDeliveryService implements OnModuleDestroy {
   async recordFailure(job: SendMailJob, error: MailDeliveryError): Promise<void> {
     await this.store.audit({
       action: 'mail.failed',
-      userId: job.userId,
+      userId: job.purpose === 'invitation' ? null : job.userId,
       actor: 'system',
       requestId: job.requestId,
       metadata: {
+        ...subjectOf(job),
         purpose: job.purpose,
         correlationId: job.correlationId,
         permanent: error.permanent,
@@ -78,8 +104,54 @@ export class MailDeliveryService implements OnModuleDestroy {
     await this.mailer?.close();
   }
 
+  private async prepareForUser(
+    purpose: UserMailPurpose,
+    userId: string,
+    settings: WorkerMailSettings,
+    now: Date,
+  ): Promise<Prepared | { skip: SkipReason }> {
+    const user = await this.store.findUserById(userId);
+    if (!user) return { skip: 'user_not_found' };
+    return {
+      to: { address: user.email, name: user.displayName },
+      content: await this.render(purpose, user, settings, now),
+      userId: user.id,
+    };
+  }
+
+  /**
+   * Invitations (ADR-042) go to the invited address, which may have no account yet. The link token is
+   * stored on the invitation and replaces any earlier one, so a resend voids the previous mail's link.
+   */
+  private async prepareInvitation(
+    invitationId: string,
+    settings: WorkerMailSettings,
+    now: Date,
+  ): Promise<Prepared | { skip: SkipReason }> {
+    const invitation = await this.invitations.findForMail(invitationId, now);
+    if (!invitation) return { skip: 'invitation_not_pending' };
+    const token = generateToken();
+    if (!(await this.invitations.setToken(invitation.id, hashToken(token), true, now))) {
+      return { skip: 'invitation_not_pending' };
+    }
+    const hoursLeft = Math.max(1, Math.round((invitation.expiresAt.getTime() - now.getTime()) / 3_600_000));
+    return {
+      to: { address: invitation.email },
+      content: invitationMail({
+        inviterName: invitation.inviterName,
+        organizationName: invitation.organizationName,
+        roleLabel: ROLE_LABELS[invitation.role] ?? invitation.role,
+        // Token in the fragment, like setup links: never sent to servers or Referer headers.
+        link: `${settings.dashboardUrl}/invitations/accept#token=${token}`,
+        expiresInHours: hoursLeft,
+        newAccount: invitation.inviteeAccount !== 'active',
+      }),
+      userId: null,
+    };
+  }
+
   private async render(
-    purpose: MailPurpose,
+    purpose: UserMailPurpose,
     user: { id: string; displayName: string; passwordHash: string | null },
     settings: WorkerMailSettings,
     now: Date,
@@ -135,20 +207,20 @@ export class MailDeliveryService implements OnModuleDestroy {
     return `${settings.dashboardUrl}/setup-password#token=${token}`;
   }
 
-  private async skipped(job: SendMailJob, reason: 'mail_disabled' | 'user_not_found'): Promise<MailOutcome> {
+  private async skipped(job: SendMailJob, reason: SkipReason): Promise<MailOutcome> {
     await this.store.audit({
       action: 'mail.skipped',
-      userId: reason === 'user_not_found' ? null : job.userId,
+      // Only an existing user can be the audit target; other ids stay in the metadata.
+      userId: job.purpose !== 'invitation' && reason !== 'user_not_found' ? job.userId : null,
       actor: 'system',
       requestId: job.requestId,
-      // An unknown user cannot be referenced as the audit target; keep the id in the metadata instead.
-      metadata: {
-        purpose: job.purpose,
-        correlationId: job.correlationId,
-        reason,
-        ...(reason === 'user_not_found' ? { userId: job.userId } : {}),
-      },
+      metadata: { ...subjectOf(job), purpose: job.purpose, correlationId: job.correlationId, reason },
     });
     return { status: 'skipped', reason };
   }
+}
+
+/** The record a mail job is about, for audit metadata (ids only, never addresses). */
+function subjectOf(job: SendMailJob): { userId: string } | { invitationId: string } {
+  return job.purpose === 'invitation' ? { invitationId: job.invitationId } : { userId: job.userId };
 }

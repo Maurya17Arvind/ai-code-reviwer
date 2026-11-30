@@ -64,6 +64,7 @@ model Organization {
   fixes        ProposedFix[]
   approvals    ApprovalRequest[]
   settings     OrganizationSettings?
+  invitations  OrganizationInvitation[]
 
   @@map("organizations")
 }
@@ -87,13 +88,15 @@ model User {
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(3)
 
-  memberships       OrganizationMember[]
-  auditLogs         AuditLog[]
-  requestedApproval ApprovalRequest[]    @relation("ApprovalRequestedBy")
-  decidedApproval   ApprovalRequest[]    @relation("ApprovalDecidedBy")
-  sessions          UserSession[]
-  setupTokens       UserSetupToken[]     @relation("SetupTokenUser")
-  issuedSetupTokens UserSetupToken[]     @relation("SetupTokenIssuer")
+  memberships         OrganizationMember[]
+  auditLogs           AuditLog[]
+  requestedApproval   ApprovalRequest[]        @relation("ApprovalRequestedBy")
+  decidedApproval     ApprovalRequest[]        @relation("ApprovalDecidedBy")
+  sessions            UserSession[]
+  setupTokens         UserSetupToken[]         @relation("SetupTokenUser")
+  issuedSetupTokens   UserSetupToken[]         @relation("SetupTokenIssuer")
+  sentInvitations     OrganizationInvitation[] @relation("InvitationInviter")
+  acceptedInvitations OrganizationInvitation[] @relation("InvitationAcceptedBy")
 
   @@map("users")
 }
@@ -573,4 +576,33 @@ model OrganizationSettings {
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
 
   @@map("organization_settings")
+}
+
+/// Invitation to join an organization (Phase 9, ADR-042). Membership starts only when the invitee accepts.
+/// Pending = none of accepted/declined/revoked set and not expired. CHECK: at most one of them is set.
+model OrganizationInvitation {
+  id               String           @id @default(uuid(7)) @db.Uuid
+  organizationId   String           @map("organization_id") @db.Uuid
+  /// Stored lower case (CHECK), like users.email.
+  email            String           @db.VarChar(320)
+  role             OrganizationRole
+  invitedById      String           @map("invited_by_id") @db.Uuid
+  /// SHA-256 of the current single-use link token; null until a link is minted. Resending replaces it.
+  tokenHash        String?          @unique @map("token_hash") @db.Char(64)
+  /// True when the current link was e-mailed by the worker (ADR-040); using it verifies the address.
+  deliveredByEmail Boolean          @default(false) @map("delivered_by_email")
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt        DateTime         @map("expires_at") @db.Timestamptz(3)
+  acceptedAt       DateTime?        @map("accepted_at") @db.Timestamptz(3)
+  acceptedById     String?          @map("accepted_by_id") @db.Uuid
+  declinedAt       DateTime?        @map("declined_at") @db.Timestamptz(3)
+  revokedAt        DateTime?        @map("revoked_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  invitedBy    User         @relation("InvitationInviter", fields: [invitedById], references: [id], onDelete: Restrict)
+  acceptedBy   User?        @relation("InvitationAcceptedBy", fields: [acceptedById], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@index([email])
+  @@map("organization_invitations")
 }

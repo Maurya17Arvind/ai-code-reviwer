@@ -44,6 +44,19 @@ describe('SendMailJobSchema (ADR-040: ids only)', () => {
     }
   });
 
+  it('accepts invitation mail by invitation id only, and never mixes the two shapes', () => {
+    const invitation = {
+      purpose: 'invitation',
+      invitationId: valid.userId,
+      correlationId: valid.correlationId,
+      requestId: null,
+    };
+    expect(SendMailJobSchema.parse(invitation)).toEqual(invitation);
+    expect(SendMailJobSchema.safeParse({ ...invitation, userId: valid.userId }).success).toBe(false);
+    expect(SendMailJobSchema.safeParse({ ...valid, invitationId: valid.userId }).success).toBe(false);
+    expect(SendMailJobSchema.safeParse({ ...valid, purpose: 'invitation' }).success).toBe(false);
+  });
+
   it('rejects unknown purposes and malformed ids', () => {
     expect(SendMailJobSchema.safeParse({ ...valid, purpose: 'newsletter' }).success).toBe(false);
     expect(SendMailJobSchema.safeParse({ ...valid, userId: 'user-1' }).success).toBe(false);

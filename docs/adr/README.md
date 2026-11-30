@@ -46,3 +46,4 @@ A _Proposed_ ADR describes a decision for a future phase; it becomes _Accepted_ 
 | [039](./039-container-deployment-and-test-isolation.md)        | Container deployment from the lockfile; isolated test targets | Accepted                                                    |
 | [040](./040-transactional-mail.md)                             | Transactional mail over SMTP, tokens minted by the worker     | Proposed (Phase 9)                                          |
 | [041](./041-self-service-signup.md)                            | Self-service sign-up, verified address, no enumeration        | Proposed (Phase 9)                                          |
+| [042](./042-invitations-with-consent.md)                       | Organization invitations that the invitee accepts             | Proposed (Phase 9)                                          |

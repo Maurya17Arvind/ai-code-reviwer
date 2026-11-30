@@ -28,6 +28,8 @@ import { GitLabWebhookService } from './webhooks/gitlab-webhook.service';
 import { InsightsController } from './insights/insights.controller';
 import { OrganizationController, OrganizationsController } from './organizations/organizations.controller';
 import { OrganizationsService } from './organizations/organizations.service';
+import { InvitationsController, OrganizationInvitationsController } from './invitations/invitations.controller';
+import { InvitationsService } from './invitations/invitations.service';
 import { RepositoriesController } from './repositories/repositories.controller';
 import { RepositoriesService } from './repositories/repositories.service';
 import { ReviewsController } from './reviews/reviews.controller';
@@ -68,6 +70,8 @@ export class AppModule {
         AuthController,
         OrganizationsController,
         OrganizationController,
+        OrganizationInvitationsController,
+        InvitationsController,
         RepositoriesController,
         ReviewsController,
         ApprovalsController,
@@ -103,6 +107,7 @@ export class AppModule {
         OrganizationGuard,
         AuthService,
         OrganizationsService,
+        InvitationsService,
         RepositoriesService,
         ReviewsService,
         ApprovalsService,

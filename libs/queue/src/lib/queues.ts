@@ -70,7 +70,8 @@ export const MailJobName = {
  * Why a message is sent. Each purpose has one template; token-bearing purposes make the worker mint
  * a single-use link. More purposes are added by the Phase 9 steps that need them.
  */
-export const MailPurposeSchema = z.enum([
+/** Mail about an account: the worker loads the user by id. */
+export const UserMailPurposeSchema = z.enum([
   /** Self-service password reset: a single-use link to choose a new password. */
   'password_reset',
   /** Sign-up with an address that already has an account: no link, just a notice (no enumeration). */
@@ -78,20 +79,31 @@ export const MailPurposeSchema = z.enum([
   /** Self-service sign-up (ADR-041): a single-use link to verify the address and choose a password. */
   'signup_verification',
 ]);
+export type UserMailPurpose = z.infer<typeof UserMailPurposeSchema>;
+
+/** Why a message is sent. Each purpose has one template; token-bearing purposes make the worker mint a link. */
+export const MailPurposeSchema = z.enum([
+  ...UserMailPurposeSchema.options,
+  /** Organization invitation (ADR-042): the worker loads the invitation by id and mints its link. */
+  'invitation',
+]);
 export type MailPurpose = z.infer<typeof MailPurposeSchema>;
 
-/**
- * Payload of mail:send-mail (ADR-040). Ids and a purpose only: never an address, a link or a token.
- * Strict, so nothing else can be smuggled into Redis. The worker re-loads the user and mints any
- * token itself.
- */
-export const SendMailJobSchema = z.strictObject({
-  purpose: MailPurposeSchema,
-  userId: z.uuid(),
+const MailJobContext = {
   /** Correlates the request that caused the mail with its delivery in the audit log. */
   correlationId: z.uuid(),
   requestId: z.string().min(1).max(200).nullable(),
-});
+};
+
+/**
+ * Payload of mail:send-mail (ADR-040). Ids and a purpose only: never an address, a link or a token.
+ * Strict, so nothing else can be smuggled into Redis. The worker re-loads the records and mints any
+ * token itself.
+ */
+export const SendMailJobSchema = z.discriminatedUnion('purpose', [
+  z.strictObject({ purpose: UserMailPurposeSchema, userId: z.uuid(), ...MailJobContext }),
+  z.strictObject({ purpose: z.literal('invitation'), invitationId: z.uuid(), ...MailJobContext }),
+]);
 export type SendMailJob = z.infer<typeof SendMailJobSchema>;
 
 export const SystemJobName = {

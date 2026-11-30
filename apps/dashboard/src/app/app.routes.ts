@@ -29,6 +29,12 @@ export const appRoutes: Route[] = [
     loadComponent: () => import('./features/auth/setup-password-page').then((m) => m.SetupPasswordPage),
   },
   {
+    // Public: opened from an invitation link, signed in or not (ADR-042).
+    path: 'invitations/accept',
+    title: title('Invitation'),
+    loadComponent: () => import('./features/invitations/accept-invitation-page').then((m) => m.AcceptInvitationPage),
+  },
+  {
     path: '',
     canActivate: [authGuard],
     loadComponent: () => import('./features/shell/shell').then((m) => m.Shell),
@@ -39,6 +45,11 @@ export const appRoutes: Route[] = [
         title: title('New organization'),
         loadComponent: () =>
           import('./features/organizations/create-organization-page').then((m) => m.CreateOrganizationPage),
+      },
+      {
+        path: 'invitations',
+        title: title('Invitations'),
+        loadComponent: () => import('./features/invitations/my-invitations-page').then((m) => m.MyInvitationsPage),
       },
       {
         path: 'account',

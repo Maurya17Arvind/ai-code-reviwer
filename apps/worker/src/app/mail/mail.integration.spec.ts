@@ -1,6 +1,13 @@
 import { loadEnv } from '@acra/configuration';
-import { AuthStore, createPrismaClient, type PrismaClient } from '@acra/database';
-import { createRedisConnectionOptions, MailJobName, MailQueueProducer, QueueName, type SendMailJob } from '@acra/queue';
+import { AuthStore, createPrismaClient, InvitationStore, type PrismaClient } from '@acra/database';
+import {
+  createRedisConnectionOptions,
+  MailJobName,
+  MailQueueProducer,
+  QueueName,
+  type SendMailJob,
+  type UserMailPurpose,
+} from '@acra/queue';
 import { hashToken } from '@acra/security';
 import { FakeSmtpServer } from '@acra/testing';
 import { type INestApplicationContext } from '@nestjs/common';
@@ -57,7 +64,7 @@ describe('Mail delivery (integration: PostgreSQL + Redis + SMTP)', () => {
     });
   }
 
-  function job(purpose: SendMailJob['purpose'], userId: string): SendMailJob {
+  function job(purpose: UserMailPurpose, userId: string): SendMailJob {
     return { purpose, userId, correlationId: randomUUID(), requestId: 'req-mail-test' };
   }
 
@@ -198,6 +205,105 @@ describe('Mail delivery (integration: PostgreSQL + Redis + SMTP)', () => {
     expect(await prisma.userSetupToken.count({ where: { userId: user.id } })).toBe(0);
   });
 
+  describe('invitations (ADR-042)', () => {
+    const INVITE_LINK = /\/invitations\/accept#token=([A-Za-z0-9_-]{43})/;
+
+    async function invite(email: string) {
+      const inviter = await newUser('Ines <Admin>');
+      const org = await prisma.organization.create({
+        data: { slug: `inv-${randomUUID().slice(0, 8)}`, name: 'Acme & "Friends"' },
+      });
+      await prisma.organizationMember.create({ data: { organizationId: org.id, userId: inviter.id, role: 'OWNER' } });
+      const invitation = await app
+        .get(InvitationStore)
+        .create({ organizationId: org.id }, { email, role: 'ADMIN' }, { actorUserId: inviter.id });
+      const payload: SendMailJob = {
+        purpose: 'invitation',
+        invitationId: invitation.id,
+        correlationId: randomUUID(),
+        requestId: null,
+      };
+      const done = await finished((await app.get(MailQueueProducer).enqueue(payload)).jobId);
+      return { org, invitation, done };
+    }
+
+    it('mails a new address a link that creates the account, verifies it and joins, in one step', async () => {
+      const email = `invitee-${randomUUID().slice(0, 8)}@example.com`;
+      const { org, invitation, done } = await invite(email);
+      expect(done.returnvalue).toMatchObject({ status: 'sent' });
+      const [mail] = smtp.to(email);
+      expect(mail?.subject).toBe('Invitation to join Acme & "Friends" on AI Code Review');
+      expect(mail?.text).toContain('Ines <Admin> invited you to join the organization "Acme & "Friends"" as Admin.');
+      expect(mail?.text).toContain('choose a password');
+      expect(mail?.html).toContain('Acme &amp; &quot;Friends&quot;');
+      const token = INVITE_LINK.exec(mail?.text ?? '')?.[1] ?? '';
+      expect(JSON.stringify(done.data)).not.toContain(token);
+      const row = await prisma.organizationInvitation.findUniqueOrThrow({ where: { id: invitation.id } });
+      expect(row).toMatchObject({ tokenHash: hashToken(token), deliveredByEmail: true });
+
+      const result = await app
+        .get(InvitationStore)
+        .acceptWithNewAccount(hashToken(token), { displayName: 'Ivy', passwordHash: 'scrypt$ivy' }, {});
+      expect(result).toMatchObject({ status: 'accepted', organizationId: org.id });
+      const user = await prisma.user.findUniqueOrThrow({ where: { email } });
+      expect(user).toMatchObject({ displayName: 'Ivy', passwordHash: 'scrypt$ivy' });
+      expect(user.emailVerifiedAt).toBeInstanceOf(Date); // the link came by e-mail
+      const member = await prisma.organizationMember.findFirst({ where: { organizationId: org.id, userId: user.id } });
+      expect(member?.role).toBe('ADMIN');
+      // Single use.
+      expect(
+        await app
+          .get(InvitationStore)
+          .acceptWithNewAccount(hashToken(token), { displayName: 'X', passwordHash: 'x' }, {}),
+      ).toEqual({ status: 'invalid' });
+    });
+
+    it('tells an existing account to sign in, and its link never sets a password', async () => {
+      const existing = await newUser('Kim');
+      const { invitation } = await invite(existing.email);
+      const [mail] = smtp.to(existing.email);
+      expect(mail?.text).toContain('Sign in to accept or decline the invitation.');
+      const token = INVITE_LINK.exec(mail?.text ?? '')?.[1] ?? '';
+      const result = await app
+        .get(InvitationStore)
+        .acceptWithNewAccount(hashToken(token), { displayName: 'Hijack', passwordHash: 'scrypt$evil' }, {});
+      expect(result).toEqual({ status: 'sign_in_required' });
+      expect((await prisma.user.findUniqueOrThrow({ where: { id: existing.id } })).passwordHash).toBe('scrypt$old');
+      const accepted = await app
+        .get(InvitationStore)
+        .acceptAsUser(invitation.id, { id: existing.id, email: existing.email }, {});
+      expect(accepted).toEqual({ organizationId: invitation.organizationId });
+    });
+
+    it('skips a revoked invitation without minting a link', async () => {
+      const email = `revoked-${randomUUID().slice(0, 8)}@example.com`;
+      const inviter = await newUser('Rev');
+      const org = await prisma.organization.create({ data: { slug: `rev-${randomUUID().slice(0, 8)}`, name: 'Rev' } });
+      const store = app.get(InvitationStore);
+      const invitation = await store.create(
+        { organizationId: org.id },
+        { email, role: 'VIEWER' },
+        { actorUserId: inviter.id },
+      );
+      expect(await store.revoke({ organizationId: org.id }, invitation.id, { actorUserId: inviter.id })).toBe(true);
+      const done = await finished(
+        (
+          await app.get(MailQueueProducer).enqueue({
+            purpose: 'invitation',
+            invitationId: invitation.id,
+            correlationId: randomUUID(),
+            requestId: null,
+          })
+        ).jobId,
+      );
+      expect(done.returnvalue).toEqual({ status: 'skipped', reason: 'invitation_not_pending' });
+      expect(smtp.to(email)).toHaveLength(0);
+      expect(
+        (await prisma.organizationInvitation.findUniqueOrThrow({ where: { id: invitation.id } })).tokenHash,
+      ).toBeNull();
+    });
+  });
+
   it('sends the account-exists notice without minting any link', async () => {
     const user = await newUser('Cy');
     const done = await finished((await app.get(MailQueueProducer).enqueue(job('account_exists', user.id))).jobId);
@@ -249,7 +355,7 @@ describe('Mail delivery (integration: PostgreSQL + Redis + SMTP)', () => {
   it('refuses payloads that carry anything besides ids', async () => {
     const user = await newUser('Fi');
     await expect(
-      app.get(MailQueueProducer).enqueue({ ...job('password_reset', user.id), token: 'x' } as SendMailJob),
+      app.get(MailQueueProducer).enqueue({ ...job('password_reset', user.id), token: 'x' } as unknown as SendMailJob),
     ).rejects.toThrow();
     // Written straight to Redis, bypassing the producer: the worker refuses it without retrying.
     const id = `mail_${randomUUID()}`;

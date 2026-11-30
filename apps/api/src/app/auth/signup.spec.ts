@@ -1,4 +1,4 @@
-import { type AuthStore } from '@acra/database';
+import { type AuthStore, type InvitationStore } from '@acra/database';
 import { type MailQueueProducer, type SendMailJob } from '@acra/queue';
 import { HttpException, NotFoundException } from '@nestjs/common';
 import { ApiConfigSchema, assertConsistentConfig } from '../api-config';
@@ -45,6 +45,7 @@ function setup(existing: Record<string, Existing> = {}, flags = { signup: true, 
     config(flags.signup, flags.mail),
     new RateLimiter(null),
     mail as unknown as MailQueueProducer,
+    { countForEmail: async () => 0 } as unknown as InvitationStore,
   );
   return { service, store, jobs, created, audits };
 }
@@ -66,13 +67,13 @@ describe('AuthService.signup (ADR-041)', () => {
     const { service, jobs, created } = setup({ 'ana@example.com': { id: 'u-ana', hasPassword: true } });
     await expect(service.signup('ana@example.com', 'Attacker Name', info())).resolves.toBeUndefined();
     expect(created).toHaveLength(0);
-    expect(jobs.map((j) => [j.purpose, j.userId])).toEqual([['account_exists', 'u-ana']]);
+    expect(jobs.map((j) => [j.purpose, 'userId' in j ? j.userId : null])).toEqual([['account_exists', 'u-ana']]);
   });
 
   it('re-sends a verification link to an account that never set a password', async () => {
     const { service, jobs } = setup({ 'inv@example.com': { id: 'u-inv', hasPassword: false } });
     await service.signup('inv@example.com', 'Inv', info());
-    expect(jobs.map((j) => [j.purpose, j.userId])).toEqual([['signup_verification', 'u-inv']]);
+    expect(jobs.map((j) => [j.purpose, 'userId' in j ? j.userId : null])).toEqual([['signup_verification', 'u-inv']]);
   });
 
   it('does nothing for the address of a deleted account, with the same result', async () => {

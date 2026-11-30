@@ -36,5 +36,7 @@ export const homeRedirectGuard: CanActivateFn = async () => {
   const router = inject(Router);
   await session.ensureLoaded();
   const first = session.memberships()[0];
-  return router.createUrlTree(first ? ['/o', first.organizationId] : ['/organizations/new']);
+  if (first) return router.createUrlTree(['/o', first.organizationId]);
+  // No organization yet: answer pending invitations first, otherwise create one.
+  return router.createUrlTree(session.pendingInvitations() > 0 ? ['/invitations'] : ['/organizations/new']);
 };

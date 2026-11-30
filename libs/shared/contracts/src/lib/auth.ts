@@ -45,6 +45,8 @@ export type Membership = z.infer<typeof MembershipSchema>;
 export const SessionResponseSchema = z.object({
   user: SessionUserSchema,
   memberships: z.array(MembershipSchema),
+  /** Pending invitations addressed to this account (Phase 9, ADR-042). */
+  pendingInvitations: z.number(),
   csrfToken: z.string(),
 });
 export type SessionResponse = z.infer<typeof SessionResponseSchema>;
