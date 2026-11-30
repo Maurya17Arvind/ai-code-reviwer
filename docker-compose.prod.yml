@@ -78,6 +78,7 @@ services:
       DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL}
       # Derived from the worker's SMTP setting, so the two cannot disagree; the API gets no SMTP credentials.
       MAIL_ENABLED: ${MAIL_SMTP_URL:+true}
+      SIGNUP_ENABLED: ${SIGNUP_ENABLED:-false}
       WEBHOOK_PUBLIC_BASE_URL: ${WEBHOOK_PUBLIC_BASE_URL:?WEBHOOK_PUBLIC_BASE_URL is required}
       SESSION_COOKIE_SECURE: 'true'
       # Exactly one trusted hop: the dashboard nginx, which resolves and overwrites X-Forwarded-For.

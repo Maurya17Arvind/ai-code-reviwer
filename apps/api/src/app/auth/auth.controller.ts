@@ -8,6 +8,8 @@ import {
   PasswordResetRequestSchema,
   type SessionResponse,
   type SetupPasswordRequest,
+  type SignupRequest,
+  SignupRequestSchema,
   SetupPasswordRequestSchema,
 } from '@acra/shared-contracts';
 import { Body, Controller, Get, Header, HttpCode, Inject, Post, Req, Res } from '@nestjs/common';
@@ -93,7 +95,7 @@ export class AuthController {
   @Get('features')
   @Header('Cache-Control', 'no-store')
   features(): AuthFeaturesResponse {
-    return { passwordReset: this.auth.mailEnabled };
+    return { passwordReset: this.auth.mailEnabled, signup: this.auth.signupEnabled };
   }
 
   /**
@@ -109,6 +111,21 @@ export class AuthController {
     @Req() request: AuthenticatedRequest,
   ): Promise<void> {
     await this.auth.requestPasswordReset(body.email, requestInfo(request));
+  }
+
+  /**
+   * Self-service sign-up (ADR-041). Always 202 with no body; the next step arrives by e-mail. 404 when
+   * sign-up is not offered; 429 when the client IP is over its budget.
+   */
+  @Public()
+  @Post('signup')
+  @HttpCode(202)
+  @Header('Cache-Control', 'no-store')
+  async signup(
+    @Body(zod(SignupRequestSchema)) body: SignupRequest,
+    @Req() request: AuthenticatedRequest,
+  ): Promise<void> {
+    await this.auth.signup(body.email, body.displayName, requestInfo(request));
   }
 
   /** Accepts an invitation / reset link. The user signs in afterwards with the new password. */

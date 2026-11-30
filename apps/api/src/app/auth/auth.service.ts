@@ -32,6 +32,10 @@ export const SETUP_LINK_TTL_MS = 72 * 3_600_000;
 export const RESET_WINDOW_MS = 60 * 60_000;
 export const RESET_PER_IP = 10;
 export const RESET_PER_ADDRESS = 3;
+/** Sign-up budgets (ADR-041): same shape as resets. */
+export const SIGNUP_WINDOW_MS = 60 * 60_000;
+export const SIGNUP_PER_IP = 10;
+export const SIGNUP_PER_ADDRESS = 3;
 /** lastSeenAt is written at most once a minute per session. */
 const TOUCH_INTERVAL_MS = 60_000;
 
@@ -62,6 +66,11 @@ export class AuthService {
   /** Whether features that depend on transactional mail are offered (ADR-040). */
   get mailEnabled(): boolean {
     return this.config.MAIL_ENABLED;
+  }
+
+  /** Whether self-service sign-up is offered (ADR-041); it needs mail. */
+  get signupEnabled(): boolean {
+    return this.config.SIGNUP_ENABLED && this.config.MAIL_ENABLED;
   }
 
   get sessionTtlMs(): number {
@@ -262,6 +271,44 @@ export class AuthService {
       userId: user.id,
       actor: 'system',
       metadata: { correlationId },
+      requestId: info.requestId,
+      ipAddress: info.ipAddress,
+    });
+  }
+
+  /**
+   * Self-service sign-up (ADR-041). Resolves the same way for every address. A new address gets a
+   * passwordless account and a verification link; an existing one gets a notice (or, if it never set a
+   * password, a fresh verification link). The password is chosen only after the address is proven.
+   */
+  async signup(email: string, displayName: string, info: RequestInfo): Promise<void> {
+    if (!this.signupEnabled) throw new NotFoundException();
+    const byIp = await this.limits.consume('signup-ip', info.ipAddress ?? 'unknown', SIGNUP_PER_IP, SIGNUP_WINDOW_MS);
+    if (!byIp.allowed) throw new HttpException('Too many requests. Try again later.', HttpStatus.TOO_MANY_REQUESTS);
+
+    const normalized = email.trim().toLowerCase();
+    const byAddress = await this.limits.consume(
+      'signup-address',
+      hashToken(normalized),
+      SIGNUP_PER_ADDRESS,
+      SIGNUP_WINDOW_MS,
+    );
+    if (!byAddress.allowed) return; // silently: a 429 here would single out an address that was just used
+
+    const user = await this.store.createSignupUser(normalized, displayName.trim());
+    if (!user) return; // a deleted account keeps its address; nothing is created or sent
+    const correlationId = randomUUID();
+    await this.mail.enqueue({
+      purpose: user.hasPassword ? 'account_exists' : 'signup_verification',
+      userId: user.id,
+      correlationId,
+      requestId: info.requestId,
+    });
+    await this.store.audit({
+      action: 'auth.signup_requested',
+      userId: user.id,
+      actor: 'system',
+      metadata: { correlationId, newAccount: user.created },
       requestId: info.requestId,
       ipAddress: info.ipAddress,
     });

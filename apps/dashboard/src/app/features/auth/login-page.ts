@@ -66,7 +66,12 @@ export function safeReturnUrl(value: string | undefined): string {
           <p class="forgot"><a routerLink="/forgot-password" data-testid="forgot-link">Forgot your password?</a></p>
         }
         <p class="muted small">
-          No account yet? Ask an organization admin for an invitation.
+          @if (features().signup) {
+            No account yet? <a routerLink="/signup" data-testid="signup-link">Create one</a>, or ask an organization
+            admin for an invitation.
+          } @else {
+            No account yet? Ask an organization admin for an invitation.
+          }
           @if (!features().passwordReset) {
             Forgot your password? Ask a platform operator for a new setup link.
           }
@@ -98,9 +103,9 @@ export class LoginPage {
       .get<unknown>(`${this.baseUrl}/v1/auth/features`)
       .pipe(
         map((body) => AuthFeaturesResponseSchema.parse(body)),
-        catchError(() => of({ passwordReset: false })),
+        catchError(() => of({ passwordReset: false, signup: false })),
       ),
-    { initialValue: { passwordReset: false } },
+    { initialValue: { passwordReset: false, signup: false } },
   );
 
   /** `?returnUrl=` from the guard. */

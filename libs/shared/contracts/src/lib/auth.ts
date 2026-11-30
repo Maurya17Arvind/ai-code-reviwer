@@ -71,8 +71,19 @@ export const PasswordResetRequestSchema = z.object({
 });
 export type PasswordResetRequest = z.infer<typeof PasswordResetRequestSchema>;
 
+/**
+ * Self-service sign-up (ADR-041). No password here: it is chosen after the address is verified through the
+ * e-mailed link. The API answers 202 with no body for every address.
+ */
+export const SignupRequestSchema = z.object({
+  email: EmailSchema,
+  displayName: z.string().check(z.trim(), z.minLength(1), z.maxLength(200)),
+});
+export type SignupRequest = z.infer<typeof SignupRequestSchema>;
+
 /** Public: which self-service features this installation offers (they need transactional mail). */
 export const AuthFeaturesResponseSchema = z.object({
   passwordReset: z.boolean(),
+  signup: z.boolean(),
 });
 export type AuthFeaturesResponse = z.infer<typeof AuthFeaturesResponseSchema>;

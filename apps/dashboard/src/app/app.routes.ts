@@ -12,6 +12,12 @@ export const appRoutes: Route[] = [
     loadComponent: () => import('./features/auth/login-page').then((m) => m.LoginPage),
   },
   {
+    path: 'signup',
+    title: title('Create account'),
+    canActivate: [guestGuard],
+    loadComponent: () => import('./features/auth/signup-page').then((m) => m.SignupPage),
+  },
+  {
     path: 'forgot-password',
     title: title('Reset password'),
     canActivate: [guestGuard],

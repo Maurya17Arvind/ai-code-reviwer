@@ -23,7 +23,10 @@ describe('LoginPage', () => {
 
   afterEach(() => http.verify());
 
-  async function render(returnUrl?: string, features: { passwordReset: boolean } | Error = { passwordReset: false }) {
+  async function render(
+    returnUrl?: string,
+    features: { passwordReset: boolean; signup: boolean } | Error = { passwordReset: false, signup: false },
+  ) {
     const fixture = TestBed.createComponent(LoginPage);
     if (returnUrl) fixture.componentRef.setInput('returnUrl', returnUrl);
     const featureRequest = http.expectOne('/api/v1/auth/features');
@@ -79,19 +82,29 @@ describe('LoginPage', () => {
   });
 
   it('offers the reset link only when the installation sends mail', async () => {
-    const withReset = await render(undefined, { passwordReset: true });
+    const withReset = await render(undefined, { passwordReset: true, signup: false });
     expect(withReset.element.querySelector('[data-testid="forgot-link"]')?.getAttribute('href')).toBe(
       '/forgot-password',
     );
     withReset.fixture.destroy();
 
-    const without = await render(undefined, { passwordReset: false });
+    const without = await render(undefined, { passwordReset: false, signup: false });
     expect(without.element.querySelector('[data-testid="forgot-link"]')).toBeNull();
     expect(without.element.textContent).toContain('Ask a platform operator for a new setup link.');
     without.fixture.destroy();
 
     const unreachable = await render(undefined, new Error('offline'));
     expect(unreachable.element.querySelector('[data-testid="forgot-link"]')).toBeNull();
+  });
+
+  it('offers sign-up only when the installation has it open', async () => {
+    const open = await render(undefined, { passwordReset: true, signup: true });
+    expect(open.element.querySelector('[data-testid="signup-link"]')?.getAttribute('href')).toBe('/signup');
+    open.fixture.destroy();
+
+    const closed = await render(undefined, { passwordReset: true, signup: false });
+    expect(closed.element.querySelector('[data-testid="signup-link"]')).toBeNull();
+    expect(closed.element.textContent).toContain('Ask an organization admin for an invitation.');
   });
 
   it('only accepts same-app return URLs (no open redirect)', () => {

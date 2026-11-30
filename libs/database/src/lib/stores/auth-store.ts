@@ -261,6 +261,26 @@ export class AuthStore {
     });
   }
 
+  /**
+   * Self-service sign-up (ADR-041): creates a passwordless user, or reports the existing one. Safe under
+   * concurrent sign-ups of the same address (the unique index decides). An address that belongs to a
+   * deleted account yields `null`: it is neither re-created nor mailed.
+   */
+  async createSignupUser(
+    email: string,
+    displayName: string,
+  ): Promise<{ id: string; created: boolean; hasPassword: boolean } | null> {
+    const normalized = email.trim().toLowerCase();
+    try {
+      const user = await this.prisma.user.create({ data: { email: normalized, displayName }, select: { id: true } });
+      return { id: user.id, created: true, hasPassword: false };
+    } catch (error) {
+      if ((error as { code?: string }).code !== 'P2002') throw error;
+      const existing = await this.findUserByEmail(normalized);
+      return existing ? { id: existing.id, created: false, hasPassword: existing.passwordHash !== null } : null;
+    }
+  }
+
   /** Creates (or finds) a user by e-mail. Used by the operator CLI for bootstrap. */
   async ensureUser(email: string, displayName: string) {
     return this.prisma.user.upsert({

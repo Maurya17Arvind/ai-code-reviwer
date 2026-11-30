@@ -37,6 +37,8 @@ export const ApiConfigSchema = ApiEnvSchema.extend({
    * flag only says whether self-service features that depend on mail (password reset) are offered.
    */
   MAIL_ENABLED: booleanFlag.default(false),
+  /** Self-service sign-up (ADR-041). Needs MAIL_ENABLED: the address is verified before a password exists. */
+  SIGNUP_ENABLED: booleanFlag.default(false),
   /** Bearer token for GET /api/metrics (Prometheus). Unset: the endpoint answers 404. */
   METRICS_TOKEN: z.string().min(20, 'must be at least 20 characters').optional(),
 });
@@ -51,4 +53,11 @@ export function isSecureCookie(config: ApiConfig): boolean {
 
 export function dashboardUrl(config: ApiConfig): string {
   return (config.DASHBOARD_PUBLIC_URL ?? config.API_CORS_ORIGINS[0] ?? 'http://localhost:4300').replace(/\/+$/, '');
+}
+
+/** Cross-field checks that a schema cannot express clearly; called once at startup. */
+export function assertConsistentConfig(config: ApiConfig): void {
+  if (config.SIGNUP_ENABLED && !config.MAIL_ENABLED) {
+    throw new Error('SIGNUP_ENABLED=true needs MAIL_ENABLED=true: sign-up verifies the address by e-mail (ADR-041)');
+  }
 }

@@ -529,6 +529,8 @@ model UserSession {
 enum SetupTokenPurpose {
   INVITE
   RESET
+  /// Self-service sign-up verification (Phase 9, ADR-041).
+  SIGNUP
 
   @@map("setup_token_purpose")
 }

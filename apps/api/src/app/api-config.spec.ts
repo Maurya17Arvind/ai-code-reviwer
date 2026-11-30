@@ -2,7 +2,7 @@ import { loadEnv } from '@acra/configuration';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { ApiConfigSchema } from './api-config';
+import { ApiConfigSchema, assertConsistentConfig } from './api-config';
 
 const workspaceRoot = resolve(import.meta.dirname, '..', '..', '..', '..');
 
@@ -21,6 +21,8 @@ describe('API configuration from the committed env templates', () => {
     // docker-compose.prod.yml passes MAIL_ENABLED as "${MAIL_SMTP_URL:+true}", i.e. empty while mail is off.
     const config = loadEnv(ApiConfigSchema, { ...template('.env.production.example'), ...REQUIRED, MAIL_ENABLED: '' });
     expect(config.MAIL_ENABLED).toBe(false);
+    expect(config.SIGNUP_ENABLED).toBe(false);
+    expect(() => assertConsistentConfig(config)).not.toThrow();
     expect(config.GITHUB_WEBHOOK_SECRET).toBeUndefined();
     expect(config.METRICS_TOKEN).toBeUndefined();
   });
@@ -28,6 +30,8 @@ describe('API configuration from the committed env templates', () => {
   it('starts from .env.example with self-service mail features on, and holds no SMTP settings', () => {
     const config = loadEnv(ApiConfigSchema, { ...template('.env.example'), ...REQUIRED });
     expect(config.MAIL_ENABLED).toBe(true);
+    expect(config.SIGNUP_ENABLED).toBe(true);
+    expect(() => assertConsistentConfig(config)).not.toThrow();
     expect(config).not.toHaveProperty('MAIL_SMTP_URL');
   });
 });

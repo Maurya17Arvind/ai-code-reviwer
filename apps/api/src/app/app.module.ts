@@ -7,7 +7,7 @@ import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { LoggerModule } from 'nestjs-pino';
-import { type ApiConfig, API_CONFIG } from './api-config';
+import { type ApiConfig, API_CONFIG, assertConsistentConfig } from './api-config';
 import { ApprovalsController } from './approvals/approvals.controller';
 import { ApprovalsService } from './approvals/approvals.service';
 import { AuthController } from './auth/auth.controller';
@@ -46,6 +46,7 @@ function requestId(request: IncomingMessage, response: ServerResponse): string {
 @Module({})
 export class AppModule {
   static forRoot(config: ApiConfig): DynamicModule {
+    assertConsistentConfig(config);
     return {
       module: AppModule,
       imports: [

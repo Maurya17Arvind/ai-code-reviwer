@@ -9,7 +9,7 @@ import { type Job, Queue, QueueEvents } from 'bullmq';
 import { randomUUID } from 'node:crypto';
 import { WorkerConfigSchema } from '../worker-config';
 import { WorkerModule } from '../worker.module';
-import { RESET_LINK_TTL_MS } from './mail-delivery.service';
+import { RESET_LINK_TTL_MS, SIGNUP_LINK_TTL_MS } from './mail-delivery.service';
 
 const DASHBOARD = 'https://app.test.example';
 const TOKEN_IN_LINK = /\/setup-password#token=([A-Za-z0-9_-]{43})/;
@@ -155,6 +155,47 @@ describe('Mail delivery (integration: PostgreSQL + Redis + SMTP)', () => {
     const store = app.get(AuthStore);
     expect(await store.consumeSetupToken(hashToken(first ?? ''), 'scrypt$x', new Date())).toBeNull();
     expect(await store.consumeSetupToken(hashToken(second ?? ''), 'scrypt$x', new Date())).toBe(user.id);
+  });
+
+  it('signs up: one account per address under concurrency, a 24 h link that verifies it (ADR-041)', async () => {
+    const store = app.get(AuthStore);
+    const email = `Signup-${randomUUID().slice(0, 8)}@Example.com`;
+    const [a, b] = await Promise.all([store.createSignupUser(email, 'Nia'), store.createSignupUser(email, 'Eve')]);
+    expect([a?.created, b?.created].sort()).toEqual([false, true]);
+    expect(a?.id).toBe(b?.id);
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: email.toLowerCase() } });
+    expect(user).toMatchObject({ passwordHash: null, emailVerifiedAt: null });
+
+    const done = await finished((await app.get(MailQueueProducer).enqueue(job('signup_verification', user.id))).jobId);
+    expect(done.returnvalue).toMatchObject({ status: 'sent' });
+    const [mail] = smtp.to(user.email);
+    expect(mail?.subject).toBe('Confirm your e-mail for AI Code Review');
+    const token = TOKEN_IN_LINK.exec(mail?.text ?? '')?.[1] ?? '';
+    const [row] = await prisma.userSetupToken.findMany({ where: { userId: user.id } });
+    expect(row).toMatchObject({ purpose: 'SIGNUP', deliveredByEmail: true, tokenHash: hashToken(token) });
+    const ttl = (row?.expiresAt.getTime() ?? 0) - (row?.createdAt.getTime() ?? 0);
+    expect(Math.abs(ttl - SIGNUP_LINK_TTL_MS)).toBeLessThan(5_000);
+
+    expect(await store.consumeSetupToken(hashToken(token), 'scrypt$chosen', new Date())).toBe(user.id);
+    const active = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    expect(active.passwordHash).toBe('scrypt$chosen');
+    expect(active.emailVerifiedAt).toBeInstanceOf(Date);
+
+    // Signing up again now only produces the neutral notice: no second way to set the password.
+    expect(await store.createSignupUser(email, 'Someone else')).toEqual({
+      id: user.id,
+      created: false,
+      hasPassword: true,
+    });
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).displayName).toBe(user.displayName);
+  });
+
+  it('sends the notice instead of a link when a sign-up was finished in the meantime', async () => {
+    const user = await newUser('Ola'); // has a password
+    const done = await finished((await app.get(MailQueueProducer).enqueue(job('signup_verification', user.id))).jobId);
+    expect(done.returnvalue).toMatchObject({ status: 'sent' });
+    expect(smtp.to(user.email)[0]?.subject).toBe('You already have an AI Code Review account');
+    expect(await prisma.userSetupToken.count({ where: { userId: user.id } })).toBe(0);
   });
 
   it('sends the account-exists notice without minting any link', async () => {

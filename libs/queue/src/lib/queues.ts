@@ -75,6 +75,8 @@ export const MailPurposeSchema = z.enum([
   'password_reset',
   /** Sign-up with an address that already has an account: no link, just a notice (no enumeration). */
   'account_exists',
+  /** Self-service sign-up (ADR-041): a single-use link to verify the address and choose a password. */
+  'signup_verification',
 ]);
 export type MailPurpose = z.infer<typeof MailPurposeSchema>;
 

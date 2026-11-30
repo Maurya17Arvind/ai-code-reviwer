@@ -5,6 +5,7 @@ import {
   type Mailer,
   passwordResetMail,
   type RenderedMail,
+  signupVerificationMail,
 } from '@acra/mail';
 import { type MailPurpose, type SendMailJob } from '@acra/queue';
 import { generateToken, hashToken } from '@acra/security';
@@ -13,6 +14,8 @@ import { MAIL_SETTINGS, MAILER, type WorkerMailSettings } from '../worker-config
 
 /** Reset links are short-lived: they replace a password, and the mail may sit in an inbox for long. */
 export const RESET_LINK_TTL_MS = 2 * 3_600_000;
+/** Sign-up links (ADR-041) give a day: the person is waiting for them, but may finish later. */
+export const SIGNUP_LINK_TTL_MS = 24 * 3_600_000;
 
 export type MailOutcome =
   | { readonly status: 'sent'; readonly messageId: string }
@@ -77,32 +80,26 @@ export class MailDeliveryService implements OnModuleDestroy {
 
   private async render(
     purpose: MailPurpose,
-    user: { id: string; displayName: string },
+    user: { id: string; displayName: string; passwordHash: string | null },
     settings: WorkerMailSettings,
     now: Date,
   ): Promise<RenderedMail> {
     switch (purpose) {
-      case 'password_reset': {
-        // Minting voids every earlier unused link of this user, so at most one link works at a time,
-        // and a retried job never leaves two valid links behind.
-        const token = generateToken();
-        await this.store.createSetupToken({
-          userId: user.id,
-          tokenHash: hashToken(token),
-          purpose: 'RESET',
-          createdById: null,
-          expiresAt: new Date(now.getTime() + RESET_LINK_TTL_MS),
-          now,
-          // Only this link reaches the user through their inbox, so using it proves they control it.
-          deliveredByEmail: true,
-        });
+      case 'password_reset':
         return passwordResetMail({
           displayName: user.displayName,
-          // Token in the fragment: never sent to servers, proxies or Referer headers (ADR-035).
-          link: `${settings.dashboardUrl}/setup-password#token=${token}`,
+          link: await this.mintLink(user.id, 'RESET', RESET_LINK_TTL_MS, settings, now),
           expiresInHours: RESET_LINK_TTL_MS / 3_600_000,
         });
-      }
+      case 'signup_verification':
+        // Finished in the meantime (e.g. from an earlier sign-up mail): a new link would only be a
+        // second way to replace the password, so send the neutral notice instead (ADR-041).
+        if (user.passwordHash) return this.render('account_exists', user, settings, now);
+        return signupVerificationMail({
+          displayName: user.displayName,
+          link: await this.mintLink(user.id, 'SIGNUP', SIGNUP_LINK_TTL_MS, settings, now),
+          expiresInHours: SIGNUP_LINK_TTL_MS / 3_600_000,
+        });
       case 'account_exists':
         return accountExistsMail({
           displayName: user.displayName,
@@ -110,6 +107,32 @@ export class MailDeliveryService implements OnModuleDestroy {
           forgotPasswordUrl: `${settings.dashboardUrl}/forgot-password`,
         });
     }
+  }
+
+  /**
+   * Mints a single-use setup link and stores only its hash. Minting voids every earlier unused link of
+   * the user, so at most one link works at a time and a retried job never leaves two valid links behind.
+   */
+  private async mintLink(
+    userId: string,
+    purpose: 'RESET' | 'SIGNUP',
+    ttlMs: number,
+    settings: WorkerMailSettings,
+    now: Date,
+  ): Promise<string> {
+    const token = generateToken();
+    await this.store.createSetupToken({
+      userId,
+      tokenHash: hashToken(token),
+      purpose,
+      createdById: null,
+      expiresAt: new Date(now.getTime() + ttlMs),
+      now,
+      // Only this link reaches the user through their inbox, so using it proves they control it.
+      deliveredByEmail: true,
+    });
+    // Token in the fragment: never sent to servers, proxies or Referer headers (ADR-035).
+    return `${settings.dashboardUrl}/setup-password#token=${token}`;
   }
 
   private async skipped(job: SendMailJob, reason: 'mail_disabled' | 'user_not_found'): Promise<MailOutcome> {
