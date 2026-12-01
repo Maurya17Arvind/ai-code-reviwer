@@ -1,6 +1,6 @@
 # ADR-041: Self-service sign-up with a verified address and no account enumeration
 
-**Status:** Proposed (Phase 9) · 2026-11-26
+**Status:** Accepted (Phase 9) · implemented; integration tests written but not yet run · 2026-11-26
 
 ## Context
 

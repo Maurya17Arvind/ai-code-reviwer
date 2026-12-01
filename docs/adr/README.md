@@ -39,11 +39,11 @@ A _Proposed_ ADR describes a decision for a future phase; it becomes _Accepted_ 
 | [032](./032-bound-single-use-approvals.md)                     | Hash-bound, expiring, single-use approvals                    | Accepted                                                    |
 | [033](./033-isolated-worktree-and-validation-runner.md)        | Isolated fix worktrees and an allowlisted validation runner   | Accepted                                                    |
 | [034](./034-hosted-fix-execution.md)                           | Hosted fixes written through provider APIs after approval     | Accepted                                                    |
-| [035](./035-dashboard-session-auth.md)                         | Dashboard authentication with server-side sessions            | Accepted                                                    |
+| [035](./035-dashboard-session-auth.md)                         | Dashboard authentication with server-side sessions            | Accepted (amended in Phase 8 and 9)                         |
 | [036](./036-organization-review-policy.md)                     | Organization review policy that only tightens repositories    | Accepted                                                    |
 | [037](./037-rate-limiting-and-observability.md)                | Redis-backed rate limiting and dependency-free observability  | Accepted                                                    |
 | [038](./038-row-level-security-evaluation.md)                  | PostgreSQL Row-Level Security evaluated, not adopted yet      | Accepted                                                    |
 | [039](./039-container-deployment-and-test-isolation.md)        | Container deployment from the lockfile; isolated test targets | Accepted                                                    |
-| [040](./040-transactional-mail.md)                             | Transactional mail over SMTP, tokens minted by the worker     | Proposed (Phase 9)                                          |
-| [041](./041-self-service-signup.md)                            | Self-service sign-up, verified address, no enumeration        | Proposed (Phase 9)                                          |
-| [042](./042-invitations-with-consent.md)                       | Organization invitations that the invitee accepts             | Proposed (Phase 9)                                          |
+| [040](./040-transactional-mail.md)                             | Transactional mail over SMTP, tokens minted by the worker     | Accepted (Phase 9; integration tests pending)               |
+| [041](./041-self-service-signup.md)                            | Self-service sign-up, verified address, no enumeration        | Accepted (Phase 9; integration tests pending)               |
+| [042](./042-invitations-with-consent.md)                       | Organization invitations that the invitee accepts             | Accepted (Phase 9; integration tests pending)               |

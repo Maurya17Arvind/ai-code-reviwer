@@ -65,9 +65,11 @@ libs/
 ├── publishing/           ✅ Phase 4 — publication planner, safe comment rendering, executor
 ├── approvals/            ✅ Phase 6 — approval binding hash, state machine, role policy, operations (no merge)
 ├── fix-engine/           ✅ Phase 6 — fix prompt + schema, deterministic validation, unified diff, protected paths
-└── sandbox/              ✅ Phase 6 — allowlisted validation commands (argv, scrubbed env, time/output limits)
+├── sandbox/              ✅ Phase 6 — allowlisted validation commands (argv, scrubbed env, time/output limits)
+├── observability/        ✅ Phase 8 — dependency-free Prometheus metrics
+└── mail/                 ✅ Phase 9 — Mailer port, SMTP adapter (nodemailer), escaped templates (ADR-040)
 
-tools/testing/            ✅ `@acra/testing` — integration-test config + TempGitRepo (test-only)
+tools/testing/            ✅ `@acra/testing` — integration-test config, TempGitRepo, fake GitLab/GitHub/SMTP servers (test-only)
 ```
 
 Libraries are created in the phase that first needs them, to avoid empty abstractions.

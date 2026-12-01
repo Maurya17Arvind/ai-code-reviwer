@@ -1,6 +1,6 @@
 # ADR-040: Transactional mail over SMTP, with tokens minted by the worker
 
-**Status:** Proposed (Phase 9) · 2026-11-25
+**Status:** Accepted (Phase 9) · implemented; integration tests written but not yet run · 2026-11-25
 
 ## Context
 

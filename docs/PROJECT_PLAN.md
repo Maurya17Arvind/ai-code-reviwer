@@ -1,6 +1,6 @@
 # Project Plan — AI Code Review Agent
 
-> Status: **Phase 8 complete. SaaS roadmap (Phases 9–15) planned in §14; Phase 9 in progress (§15).** Last updated: 2026-11-25.
+> Status: **Phase 8 complete. SaaS roadmap (Phases 9–15) planned in §14. Phase 9: all steps implemented; verification against real infrastructure outstanding (§15.5).** Last updated: 2026-11-25.
 > Results: Phase 1 in [§6](#6-phase-1-results-2026-11-23), Phase 2 in [§7](#7-phase-2-results-2026-11-23), Phase 3 in [§8](#8-phase-3-results-2026-11-23), Phase 4 in [§9](#9-phase-4-results-2026-11-23), Phase 5 in [§10](#10-phase-5-results-2026-11-23), Phase 6 in [§11](#11-phase-6-results-2026-11-24), Phase 7 in [§12](#12-phase-7-results-2026-11-24), Phase 8 in [§13](#13-phase-8-results-2026-11-24).
 
 ## 1. Phase overview
@@ -806,7 +806,11 @@ is configured.
 | 5. Sign-up                     | 🟡 ADR-041; `POST /v1/auth/signup` (off by default, needs mail), `SIGNUP` link purpose (migration by hand), sign-up page and link; unit tests pass, integration tests pending infrastructure                                                                                                                 |
 | 6. Invitations with consent    | 🟡 ADR-042; `organization_invitations` (migration by hand), invite/resend/revoke, accept or decline signed in, link acceptance for new addresses, direct adds removed; worker invitation mail; 50 invitations per organization per day; unit tests pass, integration tests rewritten, pending infrastructure |
 | 7. Dashboard                   | 🟡 Sign-up, forgot-password, invitation link and Invitations pages; Members page with invitations; header count. Not yet checked in a browser                                                                                                                                                                |
-| 8. Docs                        | —                                                                                                                                                                                                                                                                                                            |
+| 8. Docs                        | ✅ SECURITY §2h, DEPLOYMENT §3a (SMTP, SPF/DKIM/DMARC), OPERATIONS (mail alerts and runbook), API_DESIGN, DATABASE_DESIGN, LOCAL_DEVELOPMENT, ARCHITECTURE; ADR-035 amended, ADR-040–042 accepted                                                                                                            |
+
+**Also added during the docs review:** a per-account invitation budget (100 per day across all organizations),
+because anyone can create organizations; and the `mail` queue in the API's `acra_queue_jobs` gauge, which the
+documented backlog alert needs.
 
 **Found along the way (fixed in Phase 9):**
 
@@ -815,3 +819,15 @@ is configured.
   failed at startup. It was not seen in Phase 8 because the images were never run. Empty now means unset, and
   tests load the committed env templates exactly as the containers see them.
 - `apps/dashboard/src/styles.scss` (UI refresh on the Phase 8 branch) failed `pnpm format:check` in CI.
+
+### 15.5 Remaining before Phase 9 is complete
+
+By the project rule (§1), Phase 9 is complete only when the integration tests pass. They need Docker, which was
+stopped during the whole phase:
+
+1. `pnpm infra:up`, apply the three Phase 9 migrations (written by hand) and compare them with the schema
+   (`prisma migrate diff`).
+2. `pnpm test:integration`: the mail suite (worker), the rewritten dashboard API suite, the tenant route matrix.
+3. One end-to-end test through API, worker and SMTP: request → mail → link → signed-in session.
+4. A browser check of the new pages with Mailpit (sign-up, forgot password, invitation link, Invitations,
+   Members).

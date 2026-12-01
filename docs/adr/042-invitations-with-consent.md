@@ -1,6 +1,6 @@
 # ADR-042: Organization invitations that the invitee accepts
 
-**Status:** Proposed (Phase 9) · 2026-11-30
+**Status:** Accepted (Phase 9) · implemented; integration tests written but not yet run · 2026-11-30
 
 ## Context
 
@@ -38,8 +38,13 @@ organization. And a SaaS that mails invitations on behalf of any admin is a spam
   - Looking up an invitation by its link (`POST /v1/invitations/lookup`; the token travels in the body, never in
     a URL) shows the organization, role and inviter, and whether to sign in or create an account. Only the
     token holder learns that.
-- **Abuse limits.** Invitations count against a per-organization budget of 50 per 24 hours (Redis, as ADR-037),
-  answered with 429. A self-service organization cannot turn the platform into a bulk mailer.
+- **Abuse limits** (Redis, as ADR-037), answered with 429:
+  - 50 invitations per organization per 24 hours;
+  - 100 per inviting account per 24 hours, across all its organizations. Anyone can create organizations, so a
+    per-organization budget alone would not stop one account from mailing without limit.
+
+  A self-service account cannot turn the platform into a bulk mailer.
+
 - **Role rules stay as ADR-035:** only an OWNER can invite an OWNER. The role is fixed when the invitation is
   created.
 - **Audit:** `invitation.created`, `invitation.revoked`, `invitation.resent` (organization level, by the admin),

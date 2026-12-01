@@ -87,6 +87,17 @@ status change with compare-and-set on the previous status and the binding hash.
 Sessions and setup links store only hashes. Platform-level identity events go to `audit_logs` with
 `organization_id = NULL`. Dashboard lists use keyset pagination over `(created_at desc, id desc)` with opaque cursors.
 
+## 2f. Implemented in Phase 9 (`phase9_email_verification`, `phase9_signup`, `phase9_invitations`)
+
+| Table                         | Key columns                                                                                                                                                                                                   | Constraints / indexes                                                                                                                                                                                             |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `users` (altered)             | + `email_verified_at`: set the first time a password is chosen from a link that arrived by e-mail                                                                                                             | —                                                                                                                                                                                                                 |
+| `user_setup_tokens` (altered) | + `delivered_by_email` (set only by the mail worker); `purpose` gains `SIGNUP`                                                                                                                                | —                                                                                                                                                                                                                 |
+| `organization_invitations`    | `organization_id`, `email`, `role`, `invited_by_id`, `token_hash` (current link, replaced on resend), `delivered_by_email`, `expires_at` (72 h), `accepted_at`, `accepted_by_id`, `declined_at`, `revoked_at` | unique `token_hash`; CHECK `email = lower(email)`; CHECK at most one of accepted/declined/revoked; CHECK `accepted_at` set exactly with `accepted_by_id`; indexes `(organization_id, created_at desc)`, `(email)` |
+
+Invitation state changes are compare-and-set on "still pending" (ADR-042). Membership rows are created only when
+an invitation is accepted (or by an operator).
+
 ## 3. Target model (added in the phase that uses it)
 
 > Review tables moved from Phase 3 to Phase 4 (ADR-025): in Phase 3 only the local CLI runs reviews, and it stores

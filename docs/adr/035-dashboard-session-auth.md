@@ -1,6 +1,6 @@
 # ADR-035: Dashboard authentication with server-side sessions
 
-**Status:** Accepted · 2026-11-24
+**Status:** Accepted · 2026-11-24 · amended in Phase 8 and Phase 9 (ADR-040, ADR-041, ADR-042)
 
 ## Context
 
@@ -39,6 +39,14 @@ and role, and never expose provider secrets. There is no e-mail service, and no 
 - **Setup links** (amended in Phase 8): organization admins can only issue invitation links for users who never set
   a password and belong to no other organization. Resetting an existing account's password is an operator
   action until e-mail delivery exists; otherwise the admin of any organization could take over that account.
+- **Phase 9 amendments.**
+  - With transactional mail (ADR-040), users reset their own password: `POST /v1/auth/password-reset` mails a
+    2-hour link. The operator-only reset above remains the fallback without mail.
+  - Admins no longer add members directly. They send invitations that the invitee accepts (ADR-042); for new
+    people the invitation link replaces the setup link described below. The setup-link endpoint stays only for
+    members created before Phase 9 who never set a password.
+  - Self-service sign-up (ADR-041) creates accounts whose password is chosen from an e-mailed link.
+  - Links that arrived by e-mail verify the address (`users.email_verified_at`).
 - **Onboarding without e-mail.**
   - Admins invite people from the dashboard, and the API returns a **single-use setup link** valid for 72 hours. Only
     the token's hash is stored, and issuing a new link voids the older ones.

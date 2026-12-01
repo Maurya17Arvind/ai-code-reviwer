@@ -148,8 +148,9 @@ Residual risks:
 Residual risks:
 
 - ~~The attempt limits are per process.~~ Cluster-wide since Phase 8.
-- Setup links are handed over by an admin, because there is no e-mail delivery yet. Anyone holding a link can set that
-  user's password until the link is used or expires.
+- ~~Setup links are handed over by an admin, because there is no e-mail delivery yet.~~ With mail configured (Phase 9),
+  reset, sign-up and invitation links are e-mailed and never shown to anyone. Without mail, invitation links are
+  still shown once to the inviting admin (§2h).
 - `TRUST_PROXY_HOPS` must match the deployment. Otherwise audit logs and attempt limits see the proxy's address.
 
 ## 2g. Phase 8: security audit and hardening (2026-11-24)
@@ -180,9 +181,7 @@ Other Phase 8 controls:
 
 Accepted residual risks (documented, not fixed in Phase 8):
 
-- **Joining without consent:** an admin can add an existing account to their organization; it then appears
-  in that user's organization list. No access to the user's data or account results. An acceptance step is
-  recommended together with e-mail delivery.
+- ~~**Joining without consent.**~~ Closed in Phase 9: membership starts only when the invitee accepts (ADR-042).
 - **Account enumeration:** `hasPassword` in the member list, and a small timing difference on sign-in
   (database writes on failures for existing accounts), can reveal whether an e-mail is registered.
 - **Distributed password guessing** against one account from many IPs is only slowed (5 per IP per 15 min
@@ -192,6 +191,44 @@ Accepted residual risks (documented, not fixed in Phase 8):
   (pruned to production dependencies) and are reviewed on each Nx/Angular upgrade.
 - **No PostgreSQL RLS** (ADR-038); tenant isolation is application-level and test-guarded.
 - **DNS rebinding** for self-hosted GitLab URLs remains as documented in Phase 4.
+
+## 2h. Phase 9: self-service accounts and transactional mail (2026-12-01)
+
+Self-service sign-up makes every visitor a potential tenant admin, so Phase 9 treats organization admins as
+untrusted strangers.
+
+| Control                                                                                                                                                                                         | Where                                         |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| Mail jobs carry ids and a purpose only (strict schema at both ends). The worker mints each single-use link itself and stores its SHA-256; raw tokens exist only in worker memory and the e-mail | `@acra/queue`, mail worker (ADR-040)          |
+| Links are built from `DASHBOARD_PUBLIC_URL` only, never from request headers (no host-header injection); tokens travel in the URL fragment and are removed from the address bar                 | ADR-040, dashboard `fragment-token.ts`        |
+| Templates escape every interpolated value; names are kept on one line; header values lose CR/LF; only absolute http(s) links are rendered; no file or URL access while composing                | `@acra/mail`                                  |
+| SMTP requires TLS by default (`MAIL_REQUIRE_TLS`); the API never holds SMTP credentials (`MAIL_ENABLED` is derived from the worker's setting in production compose)                             | ADR-040, `docker-compose.prod.yml`            |
+| Password reset and sign-up answer 202 with no body for every address. 429 only per client IP; per-address budgets drop silently (keys are hashes of the address)                                | `AuthService` (ADR-041)                       |
+| Sign-up never takes a password: it is chosen from the e-mailed link, so an account is unusable before its address is proven. Existing accounts get a notice, never a link that grants access    | ADR-041                                       |
+| `email_verified_at` is set only by links that were e-mailed (`delivered_by_email`); links shown to an admin or created by an operator do not verify an address                                  | `AuthStore`, `InvitationStore`                |
+| Invitations instead of direct adds: membership starts only on acceptance; accepting signed in requires the invitation's address to be the session's; a link never replaces an existing password | ADR-042                                       |
+| Invitation abuse limits: 50 per organization and 100 per inviting account per day                                                                                                               | `InvitationsService`                          |
+| A worker with partial mail configuration, or mail without `DASHBOARD_PUBLIC_URL`, refuses to start; the API refuses sign-up without mail                                                        | `resolveWorkerMail`, `assertConsistentConfig` |
+| New public routes are on the route-matrix allowlist; every other new route answers 401 without a session                                                                                        | `tenant-isolation.integration.spec.ts`        |
+
+Fixed along the way: an empty environment variable counted as a value, so a production deployment without a
+GitHub App or metrics token failed at startup (`loadEnv`, PROJECT_PLAN §15.4).
+
+Accepted residual risks (Phase 9):
+
+- **Stale passwordless accounts.** Sign-ups with addresses nobody confirms leave passwordless rows. They cannot
+  sign in and hold no data; creation is rate limited. Cleanup is planned with data lifecycle (Phase 14).
+- **Account existence for link holders.** An invitation link's lookup tells its holder whether the address
+  already has an account (to show "sign in" or "create account"). With mail configured only the invitee holds
+  the link. Without mail, the inviting admin holds it and can learn this.
+- **Admin-held links without mail.** Without mail, an inviting admin could open their own invitation link for a
+  new address and create that account themselves. It stays unverified (`email_verified_at` is null), joins only
+  that admin's organization, and the real owner of the address can later take it over with a password reset.
+- **Deliverability and phishing look-alikes.** Users may receive mail that imitates ours. SPF, DKIM and DMARC for
+  the sending domain (DEPLOYMENT.md) let receivers reject forgeries. Messages never ask for a password.
+- **`MAIL_ENABLED` in development** is set by hand next to `MAIL_SMTP_URL`. If they disagree, the worker drops mail
+  jobs with an audited `mail.skipped` (reason `mail_disabled`) rather than failing.
+- **No CAPTCHA.** Sign-up abuse is bounded by rate limits and verification only.
 
 ### Development-only relaxations (must not reach production)
 
@@ -207,6 +244,9 @@ Accepted residual risks (documented, not fixed in Phase 8):
 | OS-level isolation for validation commands (container, no network, CPU/memory limits)                        | 8     |
 | AuthN/AuthZ and CSRF for cookie sessions (Phase 7); global rate limiting (Phase 8, own Redis limiter)        | done  |
 | Dependency scanning, container hardening, RLS evaluation, security audit                                     | 8     |
+| Self-service accounts: e-mail verification, self-service reset, invitations with consent (§2h)               | 9     |
+| MFA, SSO, session management, scoped API tokens                                                              | 13    |
+| Cleanup of stale unverified accounts, data export and deletion, RLS re-evaluation                            | 14    |
 
 ## 4. Data sent to external AI providers (implemented in Phase 3)
 

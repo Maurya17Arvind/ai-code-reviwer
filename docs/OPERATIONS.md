@@ -14,19 +14,24 @@
 | `acra_ai_executions_total{provider,status,error_kind}` | worker | provider failures, e.g. `quota_exceeded`, `timeout`  |
 | `acra_approval_executions_total{status}`               | worker | approved writes executed or failed                   |
 | `acra_maintenance_actions_total{action}`               | worker | recovered stuck reviews, expired approvals           |
+| `acra_mail_messages_total{purpose,outcome}`            | worker | mail sent / skipped / retry / failed (Phase 9)       |
 | `acra_process_*`                                       | both   | memory and uptime                                    |
 
 ## 2. Recommended alerts
 
-| Alert                   | Condition (example)                                                                             | First steps                                     |
-| ----------------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| API errors              | `rate(acra_http_requests_total{status=~"5.."}[5m]) / rate(acra_http_requests_total[5m]) > 0.02` | API logs by `requestId`; readiness probe        |
-| Review backlog          | `acra_queue_jobs{queue="reviews",state="waiting"} > 20` for 15 min                              | Worker running? Scale workers; provider latency |
-| AI provider failing     | `increase(acra_ai_executions_total{status="failed"}[30m]) > 5`                                  | Check `error_kind`: quota, timeout, unavailable |
-| Credit exhausted        | `increase(acra_ai_executions_total{error_kind="quota_exceeded"}[1h]) > 0`                       | Add provider credit or disable it in the policy |
-| Stuck reviews recovered | `increase(acra_maintenance_actions_total{action="stuckReviewsFailed"}[1h]) > 0`                 | Worker crashes or OOM kills; check worker logs  |
-| Readiness failing       | API or worker `/health/ready` ≠ 200 for 2 min                                                   | PostgreSQL / Redis reachability                 |
-| Rate limiting spikes    | `rate(acra_http_requests_total{status="429"}[5m])` well above normal                            | Attack or misconfigured `TRUST_PROXY_HOPS`      |
+| Alert                   | Condition (example)                                                                             | First steps                                                |
+| ----------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| API errors              | `rate(acra_http_requests_total{status=~"5.."}[5m]) / rate(acra_http_requests_total[5m]) > 0.02` | API logs by `requestId`; readiness probe                   |
+| Review backlog          | `acra_queue_jobs{queue="reviews",state="waiting"} > 20` for 15 min                              | Worker running? Scale workers; provider latency            |
+| AI provider failing     | `increase(acra_ai_executions_total{status="failed"}[30m]) > 5`                                  | Check `error_kind`: quota, timeout, unavailable            |
+| Credit exhausted        | `increase(acra_ai_executions_total{error_kind="quota_exceeded"}[1h]) > 0`                       | Add provider credit or disable it in the policy            |
+| Stuck reviews recovered | `increase(acra_maintenance_actions_total{action="stuckReviewsFailed"}[1h]) > 0`                 | Worker crashes or OOM kills; check worker logs             |
+| Readiness failing       | API or worker `/health/ready` ≠ 200 for 2 min                                                   | PostgreSQL / Redis reachability                            |
+| Rate limiting spikes    | `rate(acra_http_requests_total{status="429"}[5m])` well above normal                            | Attack or misconfigured `TRUST_PROXY_HOPS`                 |
+| Mail failing            | `increase(acra_mail_messages_total{outcome="failed"}[30m]) > 0`                                 | Audit `mail.failed` reason; SMTP credentials, relay status |
+| Mail retrying           | `increase(acra_mail_messages_total{outcome="retry"}[15m]) > 10`                                 | Relay reachable? TLS required but not offered?             |
+| Mail queue backlog      | `acra_queue_jobs{queue="mail",state="waiting"} > 50` for 10 min                                 | Worker running? Relay throttling?                          |
+| Mail dropped            | `increase(acra_mail_messages_total{outcome="skipped"}[1h]) > 0` with reason `mail_disabled`     | `MAIL_ENABLED` on the API but no SMTP on the worker        |
 
 ## 3. Common situations
 
@@ -50,10 +55,32 @@ it off in the organization policy.
 Maintenance marks reviews RUNNING longer than 2× `AI_REVIEW_TIMEOUT_MS` (at least 30 min) as FAILED
 (`worker_interrupted`). BullMQ retries stalled jobs. Otherwise a new commit triggers a new review.
 
-**A user is locked out or forgot their password**
+**A user is throttled or forgot their password**
 
-Lockout clears automatically after 15 minutes. An admin issues a reset link from Members (or
-`admin.js users-setup-link --email …`); using it signs out all sessions of that user.
+There is no account lock (Phase 8). Sign-in attempts are limited per client IP and per (account, IP) for
+15 minutes, so trying again later or from another network works.
+
+With mail configured, users reset their own password from "Forgot your password?" on the sign-in page. The
+link is valid for 2 hours, works once, and signs out every session of the account. Without mail, an operator
+issues a link with `admin.js users-setup-link --email …`. Organization admins cannot reset existing accounts:
+identities are platform-wide (SECURITY.md §2g).
+
+**A mail did not arrive**
+
+1. Audit log (platform level): `mail.sent` with a `messageId` means the relay accepted it. Search the relay's
+   logs for that id, then the recipient's spam folder.
+2. `mail.failed` gives the reason: `SMTP 550 during RCPT` is a mailbox the relay rejects (not retried);
+   connection or `AUTH` errors mean configuration or relay trouble (retried for about 15 minutes).
+3. `mail.skipped`: `user_not_found` or `invitation_not_pending` are expected (deleted user, revoked
+   invitation). `mail_disabled` means the worker has no SMTP configuration.
+4. Reset and sign-up requests over the per-address budget are dropped silently by design
+   (`auth.password_reset_throttled`).
+
+**Someone needs to join an organization**
+
+An admin invites them from Members (ADR-042). They join only when they accept. Invitations expire after 72
+hours; "Resend" sends a new link and voids the old one. An organization can send 50 invitations a day and each
+account 100 across its organizations; operators can still add a member directly with `admin.js`.
 
 **Rotate secrets**
 
@@ -68,6 +95,8 @@ Lockout clears automatically after 15 minutes. An admin issues a reset link from
 
 - Audit logs are append-only (database trigger) and never deleted by the platform.
 - Expired or revoked sessions and used or expired setup links are deleted 7 days after expiry.
+- Invitations are kept with their outcome (accepted, declined, revoked or expired) for the audit trail.
+- Accounts created by sign-up that never confirmed their address are kept for now (cleanup: Phase 14).
 - Review sessions, findings, executions and fixes are kept; delete per organization only with a
   deliberate, audited operator procedure (not provided yet).
 

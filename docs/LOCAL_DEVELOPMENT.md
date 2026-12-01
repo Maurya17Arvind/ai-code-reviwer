@@ -20,7 +20,7 @@ and `git config --global core.longpaths true`.
 ```powershell
 pnpm install                     # also applies patches/ and runs `prisma generate`
 Copy-Item .env.example .env      # then replace every change-me value with long random strings
-pnpm infra:up                    # PostgreSQL 18.7 + Redis 8.10 (waits until healthy)
+pnpm infra:up                    # PostgreSQL 18.7 + Redis 8.10 + Mailpit (waits until healthy)
 pnpm db:migrate                  # apply migrations
 pnpm check                       # lint + typecheck + unit tests + build (all projects)
 pnpm test:integration            # containers (db/api/worker) + real temp git repos (git/cli)
@@ -49,7 +49,16 @@ $env:ACRA_NEW_PASSWORD = 'a long passphrase'; node dist/apps/api/admin.js users-
 ```
 
 Sign in at http://localhost:4300 and create an organization, which makes you its owner. Invite teammates from
-**Members**. Each new person gets a single-use setup link to share with them.
+**Members**: they join when they accept the invitation.
+
+### E-mail in development (Phase 9)
+
+`.env.example` sends all mail to the **Mailpit** container: nothing reaches real inboxes. Open the inbox at
+http://127.0.0.1:8025 to read messages and follow their links (invitations, password resets, sign-up
+confirmations). `SIGNUP_ENABLED=true` shows "Create one" on the sign-in page.
+
+To try the platform without mail, remove `MAIL_SMTP_URL` and `MAIL_FROM` and set `MAIL_ENABLED=false` and
+`SIGNUP_ENABLED=false`. Invitation links are then shown to the inviting admin instead.
 
 Optional dashboard features need API configuration (see `.env.example`):
 
