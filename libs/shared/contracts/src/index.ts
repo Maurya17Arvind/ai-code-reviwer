@@ -7,3 +7,4 @@ export * from './lib/repositories';
 export * from './lib/reviews';
 export * from './lib/approvals';
 export * from './lib/insights';
+export * from './lib/plans';

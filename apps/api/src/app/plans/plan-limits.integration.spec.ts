@@ -1,6 +1,6 @@
 import { loadEnv } from '@acra/configuration';
 import { AuthStore, createPrismaClient, type PrismaClient } from '@acra/database';
-import { ApiErrorSchema, SessionResponseSchema } from '@acra/shared-contracts';
+import { ApiErrorSchema, PlanResponseSchema, SessionResponseSchema } from '@acra/shared-contracts';
 import { type INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { randomUUID } from 'node:crypto';
@@ -107,6 +107,20 @@ describe('Plan limits (integration: API with plans enforced)', () => {
     expect(ApiErrorSchema.parse(refused.body).message).toContain('3 members, including pending invitations');
   });
 
+  it('reports the plan and usage the limits were enforced with', async () => {
+    const plan = PlanResponseSchema.parse((await call('GET', `/organizations/${orgId}/plan`)).body);
+    expect(plan).toMatchObject({ planId: 'free', planName: 'Free', enforced: true, status: null, fixProposals: false });
+    expect(plan.limits).toEqual([
+      { name: 'repositories', used: 2, limit: 2, fraction: 1, state: 'reached' },
+      { name: 'members', used: 3, limit: 3, fraction: 1, state: 'reached' },
+      { name: 'reviews', used: 0, limit: 50, fraction: 0, state: 'ok' },
+      { name: 'aiSpend', used: 0, limit: 5_000_000, fraction: 0, state: 'ok' },
+    ]);
+    expect(new Date(plan.period.end).getTime() - new Date(plan.period.start).getTime()).toBeGreaterThan(
+      27 * 86_400_000,
+    );
+  });
+
   it('applies a higher plan as soon as an operator assigns it', async () => {
     await prisma.organizationSubscription.create({
       data: { organizationId: orgId, plan: 'team', source: 'operator' },
@@ -116,5 +130,7 @@ describe('Plan limits (integration: API with plans enforced)', () => {
       role: 'VIEWER',
     });
     expect(invite.status).toBe(201);
+    const plan = PlanResponseSchema.parse((await call('GET', `/organizations/${orgId}/plan`)).body);
+    expect(plan).toMatchObject({ planId: 'team', source: 'operator', status: 'ACTIVE', fixProposals: true });
   });
 });

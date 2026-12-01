@@ -71,6 +71,11 @@ export const organizationRoutes: Route[] = [
     loadComponent: () => import('../settings/settings-page').then((m) => m.SettingsPage),
   },
   {
+    path: 'plan',
+    title: title('Plan and limits'),
+    loadComponent: () => import('../plans/plan-page').then((m) => m.PlanPage),
+  },
+  {
     path: 'usage',
     title: title('Usage and cost'),
     loadComponent: () => import('../analytics/usage-page').then((m) => m.UsagePage),

@@ -1,7 +1,19 @@
-import { ChangeDetectionStrategy, Component, computed, type ElementRef, inject, input, viewChild } from '@angular/core';
+import { httpResource } from '@angular/common/http';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  type ElementRef,
+  inject,
+  input,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
+import { PlanResponseSchema } from '@acra/shared-contracts';
+import { DashboardApi } from '../../core/api/dashboard-api';
 import { hasRole, ROLE_LABELS } from '../../core/auth/roles';
 import { SessionStore } from '../../core/auth/session.store';
 import { Icon, type IconName } from '../../shared/ui/icon';
@@ -23,6 +35,7 @@ const NAV: readonly NavItem[] = [
   { path: 'repositories', label: 'Repositories', icon: 'repositories' },
   { path: 'members', label: 'Members', icon: 'members' },
   { path: 'settings', label: 'Review policy', icon: 'settings' },
+  { path: 'plan', label: 'Plan and limits', icon: 'plan' },
   { path: 'usage', label: 'Usage and cost', icon: 'usage' },
   { path: 'audit', label: 'Audit log', icon: 'audit', minRole: 'ADMIN' },
 ];
@@ -58,6 +71,22 @@ const NAV: readonly NavItem[] = [
         </ul>
       </nav>
       <section class="org-content" #content>
+        @if (planNotice(); as notice) {
+          <p
+            class="banner"
+            [class.banner-error]="notice === 'reached'"
+            [class.banner-warning]="notice === 'warning'"
+            role="status"
+            data-testid="plan-notice"
+          >
+            <span>{{
+              notice === 'reached'
+                ? 'A plan limit is reached: new work of that kind is refused.'
+                : 'This organization is close to a plan limit.'
+            }}</span>
+            <a [routerLink]="['/o', orgId(), 'plan']">See plan and limits</a>
+          </p>
+        }
         <router-outlet />
       </section>
     </div>
@@ -135,7 +164,7 @@ const NAV: readonly NavItem[] = [
       padding: 0;
       margin: 0;
     }
-    a {
+    .side-nav a {
       position: relative;
       display: flex;
       align-items: center;
@@ -151,16 +180,16 @@ const NAV: readonly NavItem[] = [
         background-color 0.15s var(--ease),
         color 0.15s var(--ease);
     }
-    a:hover {
+    .side-nav a:hover {
       color: var(--sidebar-text);
       background: var(--sidebar-hover-bg);
     }
-    a.active {
+    .side-nav a.active {
       color: var(--sidebar-text);
       background: var(--sidebar-active-bg);
       font-weight: 600;
     }
-    a.active::before {
+    .side-nav a.active::before {
       content: '';
       position: absolute;
       left: -0.75rem;
@@ -170,7 +199,7 @@ const NAV: readonly NavItem[] = [
       border-radius: 0 3px 3px 0;
       background: var(--sidebar-indicator);
     }
-    a:focus-visible {
+    .side-nav a:focus-visible {
       outline-color: var(--sidebar-indicator);
     }
     @media (max-width: 52rem) {
@@ -202,7 +231,7 @@ const NAV: readonly NavItem[] = [
         gap: 0.25rem;
         scrollbar-width: none;
       }
-      a.active::before {
+      .side-nav a.active::before {
         display: none;
       }
       .org-content {
@@ -221,8 +250,10 @@ export class OrgLayout {
 
   constructor() {
     let lastPath = '';
-    inject(Router)
-      .events.pipe(
+    const router = inject(Router);
+    this.path.set(router.url.split(/[?#]/)[0] ?? '');
+    router.events
+      .pipe(
         filter((e) => e instanceof NavigationEnd),
         map((e) => e.urlAfterRedirects.split(/[?#]/)[0] ?? ''),
         takeUntilDestroyed(),
@@ -231,11 +262,27 @@ export class OrgLayout {
         // A new page starts at the top; filter/query changes on the same page keep the position.
         const pane = this.content()?.nativeElement;
         if (pane && path !== lastPath) pane.scrollTop = 0;
+        // Usage changes as people work: refresh the plan notice when the page changes.
+        if (path !== lastPath && lastPath !== '') this.plan.reload();
         lastPath = path;
+        this.path.set(path);
       });
   }
 
   protected readonly roleLabels = ROLE_LABELS;
+  private readonly api = inject(DashboardApi);
+  private readonly path = signal('');
+  /** Plan and usage (ADR-043), for a notice when a limit is near or reached. */
+  protected readonly plan = httpResource(() => this.api.orgUrl(this.orgId(), '/plan'), {
+    parse: (v) => PlanResponseSchema.parse(v),
+  });
+  /** `reached`, `warning` or null; never on the plan page itself, which says the same in detail. */
+  protected readonly planNotice = computed(() => {
+    const plan = this.plan.value();
+    if (!plan?.enforced || this.path().endsWith('/plan')) return null;
+    if (plan.limits.some((l) => l.state === 'reached')) return 'reached';
+    return plan.limits.some((l) => l.state === 'warning') ? 'warning' : null;
+  });
   protected readonly membership = computed(() => this.session.membership(this.orgId()));
   protected readonly initial = computed(() => this.membership()?.name.trim().charAt(0).toUpperCase() ?? '');
   protected readonly nav = computed(() =>

@@ -31,6 +31,7 @@ import { OrganizationsService } from './organizations/organizations.service';
 import { InvitationsController, OrganizationInvitationsController } from './invitations/invitations.controller';
 import { InvitationsService } from './invitations/invitations.service';
 import { PlanLimitsService } from './plans/plan-limits.service';
+import { PlansController } from './plans/plans.controller';
 import { RepositoriesController } from './repositories/repositories.controller';
 import { RepositoriesService } from './repositories/repositories.service';
 import { ReviewsController } from './reviews/reviews.controller';
@@ -72,6 +73,7 @@ export class AppModule {
         OrganizationsController,
         OrganizationController,
         OrganizationInvitationsController,
+        PlansController,
         InvitationsController,
         RepositoriesController,
         ReviewsController,
