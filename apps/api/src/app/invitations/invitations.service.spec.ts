@@ -5,7 +5,7 @@ import { ConflictException, ForbiddenException, HttpException, NotFoundException
 import { ApiConfigSchema } from '../api-config';
 import { type AuthContext, type MembershipContext } from '../auth/auth-context';
 import { RateLimiter } from '../common/rate-limit/rate-limiter';
-import { INVITES_PER_ORGANIZATION, InvitationsService } from './invitations.service';
+import { INVITES_PER_INVITER, INVITES_PER_ORGANIZATION, InvitationsService } from './invitations.service';
 
 const ORG = '0193a0d2-6b1e-7c3a-9f00-0000000000aa';
 const AUTH = { userId: 'u-admin', email: 'admin@example.com' } as AuthContext;
@@ -103,6 +103,21 @@ describe('InvitationsService (ADR-042)', () => {
       .invite(AUTH, as('ADMIN'), { email: 'one-more@example.com', role: 'VIEWER' }, META)
       .catch((e: unknown) => e);
     expect((error as HttpException).getStatus()).toBe(429);
+  });
+
+  it('also limits each account across all its organizations, so creating more organizations does not help', async () => {
+    const { service } = setup(true);
+    const orgs = Math.ceil(INVITES_PER_INVITER / INVITES_PER_ORGANIZATION);
+    for (let i = 0; i < INVITES_PER_INVITER; i++) {
+      const org = { organizationId: `org-${i % orgs}`, role: 'OWNER' as const };
+      await service.invite(AUTH, org, { email: `p${i}@example.com`, role: 'VIEWER' }, META);
+    }
+    const fresh = { organizationId: 'org-brand-new', role: 'OWNER' as const };
+    const error = await service
+      .invite(AUTH, fresh, { email: 'spam@example.com', role: 'VIEWER' }, META)
+      .catch((e: unknown) => e);
+    expect((error as HttpException).getStatus()).toBe(429);
+    expect((error as HttpException).message).toBe('You sent too many invitations today.');
   });
 
   it('maps link acceptance outcomes: existing accounts must sign in, bad links are 404', async () => {

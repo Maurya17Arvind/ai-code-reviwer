@@ -30,9 +30,10 @@ export class ApiMetrics {
     @InjectQueue(QueueName.Reviews) reviews: Queue,
     @InjectQueue(QueueName.Approvals) approvals: Queue,
     @InjectQueue(QueueName.System) system: Queue,
+    @InjectQueue(QueueName.Mail) mail: Queue,
   ) {
     this.registry.onCollect(async () => {
-      for (const queue of [reviews, approvals, system]) {
+      for (const queue of [reviews, approvals, system, mail]) {
         const counts = await queue.getJobCounts(...QUEUE_STATES);
         for (const state of QUEUE_STATES) this.queueJobs.set({ queue: queue.name, state }, counts[state] ?? 0);
       }

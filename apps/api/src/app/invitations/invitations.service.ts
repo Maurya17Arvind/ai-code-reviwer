@@ -30,6 +30,11 @@ import { audit, type RequestMeta, tenant } from '../organizations/organizations.
 
 /** Each organization may send at most this many invitations (new or resent) per day (ADR-042). */
 export const INVITES_PER_ORGANIZATION = 50;
+/**
+ * And each account at most this many across all its organizations: anyone can create organizations, so a
+ * per-organization budget alone would let one account mail without limit.
+ */
+export const INVITES_PER_INVITER = 100;
 export const INVITE_WINDOW_MS = 24 * 3_600_000;
 /** Link-based acceptance, like password setup: per client IP. */
 const ACCEPT_PER_IP = 20;
@@ -93,7 +98,7 @@ export class InvitationsService {
     meta: RequestMeta,
   ): Promise<InvitationSentResponse> {
     assertCanInvite(membership.role, input.role);
-    await this.consumeBudget(membership);
+    await this.consumeBudget(auth, membership);
     const invitation = await mapErrors(() => this.store.create(tenant(membership), input, audit(auth, meta)));
     return this.send(invitation, meta);
   }
@@ -106,7 +111,7 @@ export class InvitationsService {
   ): Promise<InvitationSentResponse> {
     const invitation = await this.pending(membership, invitationId);
     assertCanInvite(membership.role, invitation.role);
-    await this.consumeBudget(membership);
+    await this.consumeBudget(auth, membership);
     await this.store.auditResend(tenant(membership), invitation.id, audit(auth, meta));
     return this.send(invitation, meta);
   }
@@ -209,14 +214,18 @@ export class InvitationsService {
     };
   }
 
-  private async consumeBudget(membership: MembershipContext): Promise<void> {
-    const budget = await this.limits.consume(
+  private async consumeBudget(auth: AuthContext, membership: MembershipContext): Promise<void> {
+    const byInviter = await this.limits.consume('invite-user', auth.userId, INVITES_PER_INVITER, INVITE_WINDOW_MS);
+    if (!byInviter.allowed) {
+      throw new HttpException('You sent too many invitations today.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    const byOrganization = await this.limits.consume(
       'invite-org',
       membership.organizationId,
       INVITES_PER_ORGANIZATION,
       INVITE_WINDOW_MS,
     );
-    if (!budget.allowed) {
+    if (!byOrganization.allowed) {
       throw new HttpException('This organization sent too many invitations today.', HttpStatus.TOO_MANY_REQUESTS);
     }
   }
