@@ -5,7 +5,7 @@ import { type TenantContext } from './review-store';
 
 export class OrganizationStoreError extends Error {
   constructor(
-    readonly code: 'slug_taken' | 'already_member' | 'not_found' | 'last_owner',
+    readonly code: 'slug_taken' | 'already_member' | 'not_found' | 'last_owner' | 'plan_limit',
     message: string,
   ) {
     super(message);
@@ -295,29 +295,49 @@ export class OrganizationStore {
     }));
   }
 
+  /**
+   * Activates or deactivates a repository. Activating checks the plan's repository limit in the same
+   * serializable transaction, so concurrent activations cannot pass it (ADR-043).
+   */
   async setRepositoryActive(
     tenant: TenantContext,
     repositoryId: string,
     isActive: boolean,
     audit: RequestAuditContext,
+    limits: { maxRepositories: number; message: string } = { maxRepositories: Infinity, message: '' },
   ) {
-    return this.prisma.$transaction(async (tx) => {
-      const result = await tx.repository.updateMany({
-        where: { id: repositoryId, organizationId: tenant.organizationId, deletedAt: null },
-        data: { isActive },
-      });
-      if (result.count !== 1) throw new OrganizationStoreError('not_found', 'Repository not found');
-      await tx.auditLog.create({
-        data: auditData(
-          tenant.organizationId,
-          audit,
-          isActive ? 'repository.activated' : 'repository.deactivated',
-          'repository',
-          repositoryId,
-          {},
-        ),
-      });
-    });
+    return this.prisma.$transaction(
+      async (tx) => {
+        if (isActive && Number.isFinite(limits.maxRepositories)) {
+          const current = await tx.repository.findFirst({
+            where: { id: repositoryId, organizationId: tenant.organizationId, deletedAt: null },
+            select: { isActive: true },
+          });
+          if (current && !current.isActive) {
+            const active = await tx.repository.count({
+              where: { organizationId: tenant.organizationId, isActive: true, deletedAt: null },
+            });
+            if (active >= limits.maxRepositories) throw new OrganizationStoreError('plan_limit', limits.message);
+          }
+        }
+        const result = await tx.repository.updateMany({
+          where: { id: repositoryId, organizationId: tenant.organizationId, deletedAt: null },
+          data: { isActive },
+        });
+        if (result.count !== 1) throw new OrganizationStoreError('not_found', 'Repository not found');
+        await tx.auditLog.create({
+          data: auditData(
+            tenant.organizationId,
+            audit,
+            isActive ? 'repository.activated' : 'repository.deactivated',
+            'repository',
+            repositoryId,
+            {},
+          ),
+        });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
   }
 
   async listConnections(tenant: TenantContext) {

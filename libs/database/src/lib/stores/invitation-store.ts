@@ -50,6 +50,44 @@ function pending(now: Date): Prisma.OrganizationInvitationWhereInput {
   };
 }
 
+/** The plan's member limit (members plus pending invitations) and the refusal message (ADR-043). */
+export interface MemberLimit {
+  readonly maxMembers: number;
+  readonly message: string;
+}
+const NO_MEMBER_LIMIT: MemberLimit = { maxMembers: Infinity, message: '' };
+/** Resolves an organization's member limit when it is only known inside the transaction. */
+export type MemberLimitResolver = (organizationId: string) => Promise<MemberLimit>;
+const noMemberLimit: MemberLimitResolver = async () => NO_MEMBER_LIMIT;
+
+/** Members plus pending invitations of an organization. */
+async function seatsTaken(tx: Prisma.TransactionClient, organizationId: string, now: Date): Promise<number> {
+  const [members, invitations] = await Promise.all([
+    tx.organizationMember.count({ where: { organizationId } }),
+    tx.organizationInvitation.count({ where: { organizationId, ...pending(now) } }),
+  ]);
+  return members + invitations;
+}
+
+/**
+ * Accepting turns a pending invitation into a member, so the seat was already counted. This re-checks members
+ * alone, which matters when the plan was lowered after inviting. Already being a member never needs room.
+ */
+async function assertRoomToJoin(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  userId: string | null,
+  limits: MemberLimit,
+): Promise<void> {
+  if (!Number.isFinite(limits.maxMembers)) return;
+  if (userId) {
+    const member = await tx.organizationMember.findFirst({ where: { organizationId, userId }, select: { id: true } });
+    if (member) return;
+  }
+  const members = await tx.organizationMember.count({ where: { organizationId } });
+  if (members >= limits.maxMembers) throw new OrganizationStoreError('plan_limit', limits.message);
+}
+
 export type AcceptNewAccountResult =
   | { readonly status: 'accepted'; readonly userId: string; readonly organizationId: string }
   | { readonly status: 'sign_in_required' }
@@ -93,6 +131,7 @@ export class InvitationStore {
     input: { email: string; role: OrganizationRole },
     audit: RequestAuditContext,
     now = new Date(),
+    limits: MemberLimit = NO_MEMBER_LIMIT,
   ): Promise<InvitationRecord> {
     const email = input.email.trim().toLowerCase();
     return this.prisma.$transaction(
@@ -106,6 +145,11 @@ export class InvitationStore {
           where: { organizationId: tenant.organizationId, email, acceptedAt: null, declinedAt: null, revokedAt: null },
           data: { revokedAt: now },
         });
+        // Members plus pending invitations, after the revoke above (a re-invite replaces, never adds).
+        if (Number.isFinite(limits.maxMembers)) {
+          const taken = await seatsTaken(tx, tenant.organizationId, now);
+          if (taken >= limits.maxMembers) throw new OrganizationStoreError('plan_limit', limits.message);
+        }
         const row = await tx.organizationInvitation.create({
           data: {
             organizationId: tenant.organizationId,
@@ -212,17 +256,22 @@ export class InvitationStore {
     user: { id: string; email: string },
     context: { requestId?: string | null; ipAddress?: string | null },
     now = new Date(),
+    limitFor: MemberLimitResolver = noMemberLimit,
   ): Promise<{ organizationId: string } | null> {
-    return this.prisma.$transaction(async (tx) => {
-      const invitation = await tx.organizationInvitation.findFirst({
-        where: { id: invitationId, email: user.email.toLowerCase(), ...pending(now) },
-        select: { id: true, organizationId: true, role: true },
-      });
-      if (!invitation) return null;
-      if (!(await this.claim(tx, invitation.id, user.id, now))) return null;
-      await this.join(tx, invitation, user.id, { actorUserId: user.id, ...context });
-      return { organizationId: invitation.organizationId };
-    });
+    return this.prisma.$transaction(
+      async (tx) => {
+        const invitation = await tx.organizationInvitation.findFirst({
+          where: { id: invitationId, email: user.email.toLowerCase(), ...pending(now) },
+          select: { id: true, organizationId: true, role: true },
+        });
+        if (!invitation) return null;
+        await assertRoomToJoin(tx, invitation.organizationId, user.id, await limitFor(invitation.organizationId));
+        if (!(await this.claim(tx, invitation.id, user.id, now))) return null;
+        await this.join(tx, invitation, user.id, { actorUserId: user.id, ...context });
+        return { organizationId: invitation.organizationId };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
   }
 
   /** The invitee declines. False when the invitation is not pending or not addressed to this account. */
@@ -268,6 +317,7 @@ export class InvitationStore {
     account: { displayName: string; passwordHash: string },
     context: { requestId?: string | null; ipAddress?: string | null },
     now = new Date(),
+    limitFor: MemberLimitResolver = noMemberLimit,
   ): Promise<AcceptNewAccountResult> {
     return this.prisma.$transaction(
       async (tx) => {
@@ -282,6 +332,12 @@ export class InvitationStore {
         });
         if (existing?.deletedAt) return { status: 'invalid' };
         if (existing?.passwordHash) return { status: 'sign_in_required' };
+        await assertRoomToJoin(
+          tx,
+          invitation.organizationId,
+          existing?.id ?? null,
+          await limitFor(invitation.organizationId),
+        );
 
         const credentials = {
           displayName: account.displayName,

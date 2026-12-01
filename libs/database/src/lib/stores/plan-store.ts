@@ -122,6 +122,29 @@ export class PlanStore {
     });
   }
 
+  /** Entitlements only (no usage queries), for checks inside other stores' transactions. */
+  async entitlementsFor(tenant: TenantContext, enforced: boolean): Promise<Entitlements> {
+    if (!enforced) return resolveEntitlements({ enforced, planId: null }).entitlements;
+    const subscription = await this.getSubscription(tenant);
+    return resolveEntitlements({ enforced, planId: subscription?.plan, status: subscription?.status ?? null })
+      .entitlements;
+  }
+
+  /** Records that a plan limit stopped work (organization audit log, the platform as actor). */
+  async auditLimitReached(tenant: TenantContext, limit: string, metadata: Record<string, unknown>): Promise<void> {
+    await this.prisma.auditLog.create({
+      data: {
+        organizationId: tenant.organizationId,
+        actorType: 'SYSTEM',
+        actorUserId: null,
+        action: 'plan.limit_reached',
+        targetType: 'organization',
+        targetId: tenant.organizationId,
+        metadata: { limit, ...metadata } as Prisma.InputJsonValue,
+      },
+    });
+  }
+
   /** Usage in a period. Repositories and members are current counts; reviews and AI spend are per period. */
   async measureUsage(tenant: TenantContext, period: Period, now = new Date()): Promise<Usage> {
     const organizationId = tenant.organizationId;

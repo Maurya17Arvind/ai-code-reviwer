@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { type Prisma, type PrismaClient } from '../../generated/prisma/client';
+import { Prisma, type PrismaClient } from '../../generated/prisma/client';
 import { PRISMA_CLIENT } from '../tokens';
 import { type TenantContext } from './review-store';
 
@@ -76,26 +76,62 @@ export class ConnectionStore {
       defaultBranch: string;
       webUrl: string;
     },
-  ): Promise<{ id: string }> {
-    return this.prisma.repository.upsert({
-      where: {
-        organizationId_provider_externalId: {
-          organizationId: tenant.organizationId,
-          provider: input.provider,
-          externalId: input.externalId,
-        },
-      },
-      create: { organizationId: tenant.organizationId, ...input },
-      update: {
+    options: { maxRepositories?: number } = {},
+  ): Promise<{ id: string; isActive: boolean }> {
+    return this.registerWithinLimit(
+      tenant,
+      input.provider,
+      input.externalId,
+      { organizationId: tenant.organizationId, ...input },
+      {
         connectionId: input.connectionId,
         fullName: input.fullName,
         defaultBranch: input.defaultBranch,
         webUrl: input.webUrl,
-        isActive: true,
         deletedAt: null,
       },
-      select: { id: true },
-    });
+      options.maxRepositories ?? Infinity,
+    );
+  }
+
+  /**
+   * Creates or revives a repository, active only while the plan's repository limit allows (ADR-043): over
+   * the limit it is registered inactive, so nothing is reviewed until a slot is free. A repository that is
+   * already active stays active. One serializable transaction per repository keeps the limit exact.
+   */
+  private async registerWithinLimit(
+    tenant: TenantContext,
+    provider: 'GITLAB' | 'GITHUB',
+    externalId: string,
+    create: Prisma.RepositoryUncheckedCreateInput,
+    update: Prisma.RepositoryUncheckedUpdateInput,
+    maxRepositories: number,
+  ): Promise<{ id: string; isActive: boolean }> {
+    const where = {
+      organizationId_provider_externalId: { organizationId: tenant.organizationId, provider, externalId },
+    };
+    return this.prisma.$transaction(
+      async (tx) => {
+        const existing = await tx.repository.findUnique({
+          where,
+          select: { id: true, isActive: true, deletedAt: true },
+        });
+        let isActive = true;
+        if (Number.isFinite(maxRepositories) && !(existing?.isActive && !existing.deletedAt)) {
+          const active = await tx.repository.count({
+            where: { organizationId: tenant.organizationId, isActive: true, deletedAt: null },
+          });
+          isActive = active < maxRepositories;
+        }
+        return tx.repository.upsert({
+          where,
+          create: { ...create, isActive },
+          update: { ...update, isActive },
+          select: { id: true, isActive: true },
+        });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
   }
 
   /**
@@ -145,7 +181,7 @@ export class ConnectionStore {
     tenant: TenantContext,
     connectionId: string,
     repositories: ReadonlyArray<{ id: number; fullName: string; defaultBranch?: string; webUrl?: string }>,
-    options: { exclusive: boolean },
+    options: { exclusive: boolean; maxRepositories?: number },
   ): Promise<{ active: number }> {
     for (const repo of repositories) {
       // installation_repositories webhooks carry no default branch / URL: keep what is stored.
@@ -154,24 +190,20 @@ export class ConnectionStore {
         ...(repo.defaultBranch ? { defaultBranch: repo.defaultBranch.slice(0, 255) } : {}),
         ...(repo.webUrl ? { webUrl: repo.webUrl.slice(0, 2048) } : {}),
       };
-      await this.prisma.repository.upsert({
-        where: {
-          organizationId_provider_externalId: {
-            organizationId: tenant.organizationId,
-            provider: 'GITHUB',
-            externalId: String(repo.id),
-          },
-        },
-        create: {
+      await this.registerWithinLimit(
+        tenant,
+        'GITHUB',
+        String(repo.id),
+        {
           organizationId: tenant.organizationId,
           provider: 'GITHUB',
           externalId: String(repo.id),
           connectionId,
           ...details,
         },
-        update: { connectionId, ...details, isActive: true, deletedAt: null },
-        select: { id: true },
-      });
+        { connectionId, ...details, deletedAt: null },
+        options.maxRepositories ?? Infinity,
+      );
     }
     if (options.exclusive) {
       await this.prisma.repository.updateMany({

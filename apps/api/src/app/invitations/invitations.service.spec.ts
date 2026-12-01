@@ -5,6 +5,7 @@ import { ConflictException, ForbiddenException, HttpException, NotFoundException
 import { ApiConfigSchema } from '../api-config';
 import { type AuthContext, type MembershipContext } from '../auth/auth-context';
 import { RateLimiter } from '../common/rate-limit/rate-limiter';
+import { type PlanLimitsService } from '../plans/plan-limits.service';
 import { INVITES_PER_INVITER, INVITES_PER_ORGANIZATION, InvitationsService } from './invitations.service';
 
 const ORG = '0193a0d2-6b1e-7c3a-9f00-0000000000aa';
@@ -57,6 +58,7 @@ function setup(mailEnabled: boolean) {
     mail as unknown as MailQueueProducer,
     new RateLimiter(null),
     config,
+    { memberLimit: async () => ({ maxMembers: Infinity, message: '' }) } as unknown as PlanLimitsService,
   );
   return { service, store, jobs, tokens };
 }

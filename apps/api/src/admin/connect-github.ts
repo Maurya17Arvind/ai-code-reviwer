@@ -12,6 +12,8 @@ export interface ConnectGitHubDeps {
   readonly connections: ConnectionStore;
   readonly app: GitHubAppSettings;
   readonly fetchImpl?: typeof fetch;
+  /** The plan's repository limit (ADR-043); repositories over it are registered inactive. */
+  readonly repositoryLimit?: (tenant: { organizationId: string }) => Promise<number>;
 }
 
 export interface ConnectGitHubResult {
@@ -66,7 +68,7 @@ export async function connectGitHubInstallation(
       defaultBranch: r.default_branch,
       ...(r.html_url.startsWith('https://') || r.html_url.startsWith('http://') ? { webUrl: r.html_url } : {}),
     })),
-    { exclusive: true },
+    { exclusive: true, maxRepositories: deps.repositoryLimit ? await deps.repositoryLimit(tenant) : Infinity },
   );
   return {
     organizationId: tenant.organizationId,

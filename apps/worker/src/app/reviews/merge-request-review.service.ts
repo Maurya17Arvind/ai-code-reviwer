@@ -10,7 +10,16 @@ import {
   ReviewConfigError,
   defaultReviewConfig,
 } from '@acra/configuration';
-import { ApprovalStore, OrganizationStore, ReviewStore, type TenantContext } from '@acra/database';
+import {
+  ApprovalStore,
+  COUNTED_REVIEW_STATUSES,
+  OrganizationStore,
+  type PlanSnapshot,
+  PlanStore,
+  ReviewStore,
+  type TenantContext,
+} from '@acra/database';
+import { exhausted, limitMessage } from '@acra/entitlements';
 import { fixBranchName } from '@acra/approvals';
 import { generateFix } from '@acra/fix-engine';
 import { SEVERITY_RANK } from '@acra/review-engine';
@@ -70,6 +79,7 @@ export class MergeRequestReviewService {
     @Inject(ApprovalStore) private readonly approvals: ApprovalStore,
     @Inject(OrganizationStore) private readonly organizations: OrganizationStore,
     @Inject(WorkerMetrics) private readonly metrics: WorkerMetrics,
+    @Inject(PlanStore) private readonly plans: PlanStore,
   ) {}
 
   async run(rawJob: unknown): Promise<ReviewOutcome> {
@@ -100,6 +110,17 @@ export class MergeRequestReviewService {
     if (!session.created && TERMINAL.has(session.status)) {
       return { status: 'duplicate', sessionId: session.id, reason: `already ${session.status.toLowerCase()}` };
     }
+    // Plan limits (ADR-043) before anything is sent to a model, and before this review counts as running.
+    const plan = await this.plans.snapshot(tenant, { enforced: this.config.PLANS_ENFORCED });
+    const limitReached = planLimitReached(plan, session.status);
+    if (limitReached) {
+      this.metrics.planLimits.inc({ limit: limitReached.limit });
+      await this.plans.auditLimitReached(tenant, limitReached.limit, {
+        reviewSessionId: session.id,
+        planId: plan.planId,
+      });
+      return this.finish(tenant, session.id, 'SKIPPED', limitReached.reason);
+    }
     await this.store.updateSessionStatus(tenant, session.id, 'RUNNING');
 
     try {
@@ -107,7 +128,7 @@ export class MergeRequestReviewService {
         if (error instanceof ProviderConfigurationError) throw new PermanentReviewError(error.code, error.message);
         throw error;
       });
-      return await this.review(job, tenant, session.id, repository.id, provider);
+      return await this.review(job, tenant, session.id, repository.id, provider, plan);
     } catch (error) {
       const code =
         error instanceof PermanentReviewError
@@ -129,6 +150,7 @@ export class MergeRequestReviewService {
     sessionId: string,
     repositoryId: string,
     host: HostedGitProvider,
+    planSnapshot: PlanSnapshot,
   ): Promise<ReviewOutcome> {
     const mr = await host.getReviewRequest(job.requestId);
     if (mr.state !== 'opened') return this.finish(tenant, sessionId, 'SKIPPED', `merge request is ${mr.state}`);
@@ -255,7 +277,8 @@ export class MergeRequestReviewService {
 
     // Fix proposals are automatic (Module H) but optional and never fail the review.
     let fixesProposed = 0;
-    if (config.fixes.enabled && report.findings.length > 0) {
+    // Fix proposals need the plan's entitlement as well as the repository config and policy (ADR-043).
+    if (config.fixes.enabled && planSnapshot.entitlements.fixProposals && report.findings.length > 0) {
       fixesProposed = await this.proposeFixes(tenant, {
         sessionId,
         repositoryId,
@@ -401,4 +424,23 @@ export function isRetryable(error: unknown): boolean {
   if (error instanceof ProviderApiError) return error.retryable;
   if (error instanceof GitProviderError) return /not ready/.test(error.message);
   return false;
+}
+
+/**
+ * Whether the plan stops this review (ADR-043). Usage counts reviews that ran; a retried job may already be
+ * RUNNING or FAILED, so the review itself is taken out of the count. Parallel reviews can overshoot the
+ * quota by at most the number running at once (documented in ADR-043).
+ */
+export function planLimitReached(
+  plan: PlanSnapshot,
+  sessionStatus: string,
+): { limit: 'reviews' | 'aiSpend'; reason: string } | null {
+  const self = (COUNTED_REVIEW_STATUSES as readonly string[]).includes(sessionStatus) ? 1 : 0;
+  if (exhausted(plan.entitlements.reviewsPerPeriod, plan.usage.reviews - self)) {
+    return { limit: 'reviews', reason: limitMessage('reviews', plan.entitlements.reviewsPerPeriod) };
+  }
+  if (exhausted(plan.entitlements.aiSpendMicrosPerPeriod, plan.usage.aiSpendMicros)) {
+    return { limit: 'aiSpend', reason: limitMessage('aiSpend', plan.entitlements.aiSpendMicrosPerPeriod) };
+  }
+  return null;
 }

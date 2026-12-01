@@ -40,6 +40,10 @@ Two kinds of installation must keep working:
   - Fix proposals require the entitlement, combined with the organization policy (ADR-036): the stricter wins.
   - Repository activation and member invitations are checked in the same transaction as the write, so those
     limits are exact.
+- **Refusals** answer **402 Payment Required** with a message naming the limit (for example "Your plan allows 2
+  active repositories"). A concurrent write that loses its serializable transaction answers 409 and can be
+  retried. Repositories registered automatically over the limit are stored inactive instead of failing the
+  provider webhook.
 - **Soft edges are documented, not hidden.** Reviews already running when a quota is reached finish. Concurrent
   workers can overshoot a review or spend quota by at most the number of reviews running at once. AI spend is
   known only after a model call, so the cap stops new reviews but not the one that crosses it.

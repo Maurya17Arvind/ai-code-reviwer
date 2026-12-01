@@ -23,6 +23,8 @@ export class WorkerMetrics {
     'purpose',
     'outcome',
   ]);
+  /** Work refused because a plan limit was reached (ADR-043); limit: reviews | aiSpend. */
+  readonly planLimits = this.registry.counter('plan_limit_hits_total', 'Work stopped by a plan limit.', ['limit']);
   readonly maintenance = this.registry.counter('maintenance_actions_total', 'Records changed by maintenance.', [
     'action',
   ]);

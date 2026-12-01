@@ -31,6 +31,8 @@ export interface ConnectGitLabDeps {
   readonly masterKey: MasterKey;
   readonly policy: OutboundPolicy;
   readonly fetchImpl?: typeof fetch;
+  /** The plan's repository limit (ADR-043); over it the repository is registered inactive. */
+  readonly repositoryLimit?: (tenant: { organizationId: string }) => Promise<number>;
 }
 
 export interface ConnectGitLabResult {
@@ -72,14 +74,18 @@ export async function connectGitLabProject(
     encryptedToken: encryptSecret(options.token, deps.masterKey, connectionSecretContext(connectionId)),
     tokenKeyId: deps.masterKey.id,
   });
-  const repository = await deps.connections.upsertRepository(tenant, {
-    connectionId,
-    provider: 'GITLAB',
-    externalId: String(project.id),
-    fullName: project.pathWithNamespace,
-    defaultBranch: project.defaultBranch,
-    webUrl: project.webUrl,
-  });
+  const repository = await deps.connections.upsertRepository(
+    tenant,
+    {
+      connectionId,
+      provider: 'GITLAB',
+      externalId: String(project.id),
+      fullName: project.pathWithNamespace,
+      defaultBranch: project.defaultBranch,
+      webUrl: project.webUrl,
+    },
+    { maxRepositories: deps.repositoryLimit ? await deps.repositoryLimit(tenant) : Infinity },
+  );
 
   let webhookUrl: string | null = null;
   let webhookId: string | null = null;

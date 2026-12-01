@@ -14,6 +14,7 @@ import { API_CONFIG, type ApiConfig } from '../api-config';
 import { type AuthContext, type MembershipContext } from '../auth/auth-context';
 import { mapErrors } from '../common/domain-errors';
 import { audit, type RequestMeta, tenant } from '../organizations/organizations.service';
+import { PlanLimitsService } from '../plans/plan-limits.service';
 
 const iso = (date: Date) => date.toISOString();
 
@@ -30,6 +31,7 @@ export class RepositoriesService {
     @Inject(ConnectionStore) private readonly connections: ConnectionStore,
     @Inject(ReviewStore) private readonly reviews: ReviewStore,
     @Inject(API_CONFIG) private readonly config: ApiConfig,
+    @Inject(PlanLimitsService) private readonly limits: PlanLimitsService,
   ) {
     this.masterKey = null;
     if (config.CREDENTIALS_MASTER_KEY) {
@@ -61,7 +63,8 @@ export class RepositoriesService {
   }
 
   async setActive(auth: AuthContext, membership: MembershipContext, id: string, isActive: boolean, meta: RequestMeta) {
-    await mapErrors(() => this.store.setRepositoryActive(tenant(membership), id, isActive, audit(auth, meta)));
+    const limits = isActive ? await this.limits.repositoryLimit(tenant(membership)) : undefined;
+    await mapErrors(() => this.store.setRepositoryActive(tenant(membership), id, isActive, audit(auth, meta), limits));
     const repository = (await this.list(membership)).find((r) => r.id === id);
     if (!repository) throw new NotFoundException('Repository not found');
     return repository;
@@ -105,6 +108,7 @@ export class RepositoriesService {
               allowedHosts: this.config.GITLAB_ALLOWED_HOSTS,
               allowPrivateNetwork: this.config.GITLAB_ALLOW_PRIVATE_NETWORK,
             },
+            repositoryLimit: async (t) => (await this.limits.repositoryLimit(t)).maxRepositories,
             ...(fetchImpl ? { fetchImpl } : {}),
           },
           {

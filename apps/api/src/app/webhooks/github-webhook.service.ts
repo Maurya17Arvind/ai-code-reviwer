@@ -5,6 +5,7 @@ import { Inject, Injectable, Logger, NotFoundException, UnauthorizedException } 
 import * as z from 'zod';
 import { API_CONFIG, type ApiConfig } from '../api-config';
 import { type WebhookResult } from './gitlab-webhook.service';
+import { PlanLimitsService } from '../plans/plan-limits.service';
 
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const RepoRef = z.object({ id, full_name: z.string().min(3).max(500) });
@@ -61,6 +62,7 @@ export class GitHubWebhookService {
     @Inject(ReviewStore) private readonly store: ReviewStore,
     @Inject(ConnectionStore) private readonly connections: ConnectionStore,
     @Inject(ReviewQueueProducer) private readonly queue: ReviewQueueProducer,
+    @Inject(PlanLimitsService) private readonly limits: PlanLimitsService,
   ) {}
 
   async handle(headers: GitHubWebhookHeaders, rawBody: Buffer | undefined): Promise<WebhookResult> {
@@ -116,7 +118,11 @@ export class GitHubWebhookService {
             ...(repo.html_url?.startsWith('https://') ? { webUrl: repo.html_url } : {}),
           },
         ],
-        { exclusive: false },
+        {
+          exclusive: false,
+          maxRepositories: (await this.limits.repositoryLimit({ organizationId: connection.organizationId }))
+            .maxRepositories,
+        },
       );
       repository = await this.store.findGitHubRepository(installation.id, repo.id);
       if (!repository) return this.ignore(deliveryId, event, null, 'repository not connected');
@@ -172,7 +178,7 @@ export class GitHubWebhookService {
         tenant,
         connection.id,
         added.map((r) => ({ id: r.id, fullName: r.full_name })),
-        { exclusive: false },
+        { exclusive: false, maxRepositories: (await this.limits.repositoryLimit(tenant)).maxRepositories },
       );
     }
     const deactivated =

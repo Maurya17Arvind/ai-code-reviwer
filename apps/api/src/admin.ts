@@ -23,12 +23,21 @@ import {
   ConfigValidationError,
   GitHubAppEnvSchema,
   GitProviderEnvSchema,
+  PlansEnvSchema,
   loadDotEnvFile,
   loadEnv,
   resolveGitHubAppSettings,
 } from '@acra/configuration';
 import { approvalCode } from '@acra/approvals';
-import { ApprovalStore, AuthStore, ConnectionStore, createPrismaClient, ReviewStore } from '@acra/database';
+import {
+  ApprovalStore,
+  AuthStore,
+  ConnectionStore,
+  createPrismaClient,
+  PlanStore,
+  type PrismaClient,
+  ReviewStore,
+} from '@acra/database';
 import { createRedisConnectionOptions, enqueueApprovalExecution, QueueName } from '@acra/queue';
 import { Queue } from 'bullmq';
 import { generateToken, hashToken, parseMasterKey } from '@acra/security';
@@ -48,6 +57,15 @@ import { connectGitHubInstallation } from './admin/connect-github';
 import { connectGitLabProject } from './admin/connect-gitlab';
 import { SETUP_LINK_TTL_MS } from './app/auth/auth.service';
 import { hashPassword } from './app/auth/password';
+
+/** Repository limit of an organization's plan for operator commands (PLANS_ENFORCED from the environment). */
+function repositoryLimitFor(prisma: PrismaClient) {
+  const enforced = PlansEnvSchema.parse(
+    process.env['PLANS_ENFORCED'] ? { PLANS_ENFORCED: process.env['PLANS_ENFORCED'] } : {},
+  ).PLANS_ENFORCED;
+  return async (tenant: { organizationId: string }) =>
+    (await new PlanStore(prisma).entitlementsFor(tenant, enforced)).maxRepositories;
+}
 
 const AdminEnvSchema = GitProviderEnvSchema.extend({
   DATABASE_URL: z.string().min(1),
@@ -91,6 +109,7 @@ program
             reviews: new ReviewStore(prisma),
             masterKey: parseMasterKey(env.CREDENTIALS_MASTER_KEY),
             policy: { allowedHosts: env.GITLAB_ALLOWED_HOSTS, allowPrivateNetwork: env.GITLAB_ALLOW_PRIVATE_NETWORK },
+            repositoryLimit: repositoryLimitFor(prisma),
           },
           {
             organizationSlug: options.org,
@@ -139,7 +158,7 @@ program
     const prisma = createPrismaClient({ databaseUrl: env.DATABASE_URL, poolMax: 2 });
     try {
       const result = await connectGitHubInstallation(
-        { connections: new ConnectionStore(prisma), app },
+        { connections: new ConnectionStore(prisma), app, repositoryLimit: repositoryLimitFor(prisma) },
         {
           organizationSlug: options.org,
           organizationName: options.orgName ?? options.org,

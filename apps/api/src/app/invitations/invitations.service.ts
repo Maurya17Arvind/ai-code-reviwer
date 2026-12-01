@@ -27,6 +27,7 @@ import { mapErrors } from '../common/domain-errors';
 import { RATE_LIMITER } from '../common/rate-limit/rate-limit.service';
 import { type RateLimiter } from '../common/rate-limit/rate-limiter';
 import { audit, type RequestMeta, tenant } from '../organizations/organizations.service';
+import { PlanLimitsService } from '../plans/plan-limits.service';
 
 /** Each organization may send at most this many invitations (new or resent) per day (ADR-042). */
 export const INVITES_PER_ORGANIZATION = 50;
@@ -83,6 +84,7 @@ export class InvitationsService {
     @Inject(MailQueueProducer) private readonly mail: MailQueueProducer,
     @Inject(RATE_LIMITER) private readonly limits: RateLimiter,
     @Inject(API_CONFIG) private readonly config: ApiConfig,
+    @Inject(PlanLimitsService) private readonly planLimits: PlanLimitsService,
   ) {}
 
   // ---------------- organization side ----------------
@@ -99,7 +101,10 @@ export class InvitationsService {
   ): Promise<InvitationSentResponse> {
     assertCanInvite(membership.role, input.role);
     await this.consumeBudget(auth, membership);
-    const invitation = await mapErrors(() => this.store.create(tenant(membership), input, audit(auth, meta)));
+    const memberLimit = await this.planLimits.memberLimit(tenant(membership));
+    const invitation = await mapErrors(() =>
+      this.store.create(tenant(membership), input, audit(auth, meta), new Date(), memberLimit),
+    );
     return this.send(invitation, meta);
   }
 
@@ -133,7 +138,13 @@ export class InvitationsService {
 
   async accept(auth: AuthContext, invitationId: string, meta: RequestMeta): Promise<AcceptInvitationResponse> {
     const accepted = await mapErrors(() =>
-      this.store.acceptAsUser(invitationId, { id: auth.userId, email: auth.email }, meta),
+      this.store.acceptAsUser(
+        invitationId,
+        { id: auth.userId, email: auth.email },
+        meta,
+        new Date(),
+        (organizationId) => this.planLimits.memberLimit({ organizationId }),
+      ),
     );
     if (!accepted) throw new NotFoundException('Invitation not found');
     return accepted;
@@ -171,6 +182,8 @@ export class InvitationsService {
         hashToken(input.token),
         { displayName: input.displayName, passwordHash: await hashPassword(input.password) },
         meta,
+        new Date(),
+        (organizationId) => this.planLimits.memberLimit({ organizationId }),
       ),
     );
     if (result.status === 'sign_in_required') {

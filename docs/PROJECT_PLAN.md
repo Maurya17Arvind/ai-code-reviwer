@@ -896,6 +896,11 @@ assigns plans. Self-hosted installations keep unlimited use: enforcement is off 
 - Usage-based billing of overages; limits are hard caps in this phase.
 - Data-retention limits per plan (Phase 14).
 
+**Found along the way (fixed in Phase 10):** with Prisma 7's PostgreSQL driver adapter, a serializable
+transaction conflict arrives as a `DriverAdapterError` (`TransactionWriteConflict`, SQLSTATE 40001), not as
+`P2034`. The API's "409, please retry" mapping (Phase 7, concurrent role changes) therefore never applied and
+such requests failed with 500. `isSerializationConflict` now recognises both forms; covered by tests.
+
 ### 16.4 Default plan limits (proposed; adjustable in `@acra/entitlements`)
 
 | Plan       | Repositories | Members (incl. pending invitations) | Reviews / month | AI spend / month | Fix proposals |
@@ -906,12 +911,12 @@ assigns plans. Self-hosted installations keep unlimited use: enforcement is off 
 
 ### 16.5 Progress
 
-| Step                   | Status                                                                                                                                             |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Plan catalogue      | ✅ `@acra/entitlements` (plans, unlimited, calendar periods, limit statuses); `PLANS_ENFORCED` (off by default) for API and worker                 |
-| 2. Subscription record | ✅ `organization_subscriptions` (migration 20261201120000; CHECK plan, source, period), `PlanStore.assignPlan` with audit; canceled → free         |
-| 3. Usage meter         | ✅ `PlanStore.measureUsage`/`snapshot`: active repositories, members + pending invitations, reviews that ran, AI spend; billing or calendar period |
-| 4. Enforcement points  | —                                                                                                                                                  |
-| 5. API and dashboard   | —                                                                                                                                                  |
-| 6. Operator CLI        | —                                                                                                                                                  |
-| 7. Docs                | —                                                                                                                                                  |
+| Step                   | Status                                                                                                                                                                                                                                                                               |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1. Plan catalogue      | ✅ `@acra/entitlements` (plans, unlimited, calendar periods, limit statuses); `PLANS_ENFORCED` (off by default) for API and worker                                                                                                                                                   |
+| 2. Subscription record | ✅ `organization_subscriptions` (migration 20261201120000; CHECK plan, source, period), `PlanStore.assignPlan` with audit; canceled → free                                                                                                                                           |
+| 3. Usage meter         | ✅ `PlanStore.measureUsage`/`snapshot`: active repositories, members + pending invitations, reviews that ran, AI spend; billing or calendar period                                                                                                                                   |
+| 4. Enforcement points  | ✅ Worker skips over-quota / over-budget reviews before any model call (audited, `acra_plan_limit_hits_total`); fix proposals need the entitlement; exact repository and member limits in serializable transactions (402); auto-registered repositories over the limit stay inactive |
+| 5. API and dashboard   | —                                                                                                                                                                                                                                                                                    |
+| 6. Operator CLI        | —                                                                                                                                                                                                                                                                                    |
+| 7. Docs                | —                                                                                                                                                                                                                                                                                    |
