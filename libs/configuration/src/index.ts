@@ -2,6 +2,7 @@ export * from './lib/env.schema';
 export * from './lib/ai-env.schema';
 export * from './lib/server-env.schema';
 export * from './lib/mail-env.schema';
+export * from './lib/plans-env.schema';
 export * from './lib/load-env';
 export * from './lib/logger-options';
 export * from './lib/review-config.schema';

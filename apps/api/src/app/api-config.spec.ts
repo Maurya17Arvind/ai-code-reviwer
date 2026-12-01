@@ -22,6 +22,7 @@ describe('API configuration from the committed env templates', () => {
     const config = loadEnv(ApiConfigSchema, { ...template('.env.production.example'), ...REQUIRED, MAIL_ENABLED: '' });
     expect(config.MAIL_ENABLED).toBe(false);
     expect(config.SIGNUP_ENABLED).toBe(false);
+    expect(config.PLANS_ENFORCED).toBe(false);
     expect(() => assertConsistentConfig(config)).not.toThrow();
     expect(config.GITHUB_WEBHOOK_SECRET).toBeUndefined();
     expect(config.METRICS_TOKEN).toBeUndefined();

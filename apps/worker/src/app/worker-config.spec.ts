@@ -22,6 +22,7 @@ describe('worker configuration from the committed env templates', () => {
     const config = loadEnv(WorkerConfigSchema, { ...template('.env.production.example'), ...SECRETS });
     expect(config.GITHUB_APP_ID).toBeUndefined();
     expect(config.MAIL_REQUIRE_TLS).toBe(true);
+    expect(config.PLANS_ENFORCED).toBe(false);
     expect(resolveWorkerMail(config)).toBeNull();
   });
 

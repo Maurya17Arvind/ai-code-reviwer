@@ -3,6 +3,7 @@ import {
   GitHubAppEnvSchema,
   GitProviderEnvSchema,
   MailEnvSchema,
+  PlansEnvSchema,
   type MailSettings,
   resolveMailSettings,
   WorkerEnvSchema,
@@ -14,6 +15,7 @@ export const WorkerConfigSchema = WorkerEnvSchema.extend(AiEnvSchema.shape)
   .extend(GitProviderEnvSchema.shape)
   .extend(GitHubAppEnvSchema.shape)
   .extend(MailEnvSchema.shape)
+  .extend(PlansEnvSchema.shape)
   .extend({
     /** Public dashboard URL: the only base for links in e-mails (never taken from a request). */
     DASHBOARD_PUBLIC_URL: z.url({ protocol: /^https?$/ }).optional(),

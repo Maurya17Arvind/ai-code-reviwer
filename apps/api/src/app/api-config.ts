@@ -1,4 +1,4 @@
-import { ApiEnvSchema, GitHubAppEnvSchema, GitProviderEnvSchema } from '@acra/configuration';
+import { ApiEnvSchema, GitHubAppEnvSchema, GitProviderEnvSchema, PlansEnvSchema } from '@acra/configuration';
 import * as z from 'zod';
 
 const booleanFlag = z.enum(['true', 'false', '1', '0']).transform((value) => value === 'true' || value === '1');
@@ -39,6 +39,8 @@ export const ApiConfigSchema = ApiEnvSchema.extend({
   MAIL_ENABLED: booleanFlag.default(false),
   /** Self-service sign-up (ADR-041). Needs MAIL_ENABLED: the address is verified before a password exists. */
   SIGNUP_ENABLED: booleanFlag.default(false),
+  /** Plans and quotas (ADR-043); off = every organization unlimited. Same value as the worker. */
+  PLANS_ENFORCED: PlansEnvSchema.shape.PLANS_ENFORCED,
   /** Bearer token for GET /api/metrics (Prometheus). Unset: the endpoint answers 404. */
   METRICS_TOKEN: z.string().min(20, 'must be at least 20 characters').optional(),
 });

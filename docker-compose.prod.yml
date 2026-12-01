@@ -20,6 +20,8 @@ x-app-env: &app-env
   GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
   GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
   METRICS_TOKEN: ${METRICS_TOKEN:-}
+  # Plans and quotas (ADR-043): one value for API and worker.
+  PLANS_ENFORCED: ${PLANS_ENFORCED:-false}
 
 services:
   postgres:
