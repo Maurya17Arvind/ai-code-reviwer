@@ -23,3 +23,18 @@ export function createPrismaClient(options: CreatePrismaClientOptions): PrismaCl
 }
 
 export { PrismaClient };
+
+/**
+ * A serializable transaction lost to a concurrent one; the client should retry. Prisma reports it as P2034,
+ * but through the PostgreSQL driver adapter (Prisma 7) it arrives as a DriverAdapterError whose cause has
+ * kind `TransactionWriteConflict` (SQLSTATE 40001). Both forms are recognised.
+ */
+export function isSerializationConflict(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const e = error as { code?: unknown; name?: unknown; cause?: { kind?: unknown; originalCode?: unknown } };
+  if (e.code === 'P2034') return true;
+  return (
+    e.name === 'DriverAdapterError' &&
+    (e.cause?.kind === 'TransactionWriteConflict' || e.cause?.originalCode === '40001')
+  );
+}

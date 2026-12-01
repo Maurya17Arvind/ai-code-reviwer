@@ -1,9 +1,10 @@
-import { OrganizationStoreError, Prisma } from '@acra/database';
+import { isSerializationConflict, OrganizationStoreError } from '@acra/database';
 import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
   HttpException,
+  HttpStatus,
   NotFoundException,
 } from '@nestjs/common';
 import { ApprovalAdminError } from '../../admin/approvals-admin';
@@ -24,6 +25,9 @@ export function toHttpError(error: unknown): never {
       case 'slug_taken':
       case 'already_member':
         throw new ConflictException(error.message);
+      case 'plan_limit':
+        // 402: the request is valid, but the organization's plan does not allow more (ADR-043).
+        throw new HttpException(error.message, HttpStatus.PAYMENT_REQUIRED);
     }
   }
   if (error instanceof ApprovalAdminError) {
@@ -33,8 +37,9 @@ export function toHttpError(error: unknown): never {
       throw new ConflictException(error.message);
     throw new BadRequestException(error.message);
   }
-  // Serializable transaction conflict (concurrent role changes): ask the client to retry.
-  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+  // Serializable transaction conflict (concurrent role changes, plan limits): ask the client to retry.
+  // Through the driver adapter this is not a P2034 but a DriverAdapterError (see isSerializationConflict).
+  if (isSerializationConflict(error)) {
     throw new ConflictException('The data was changed concurrently. Please try again.');
   }
   throw error;
