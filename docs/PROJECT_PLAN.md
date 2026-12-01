@@ -1,6 +1,6 @@
 # Project Plan — AI Code Review Agent
 
-> Status: **Phase 8 complete. SaaS roadmap (Phases 9–15) planned in §14. Phase 9: all steps implemented; verification against real infrastructure outstanding (§15.5).** Last updated: 2026-11-25.
+> Status: **Phase 9 complete (2026-12-01). SaaS roadmap (Phases 10–15) in §14; Phase 10 next.** Last updated: 2026-12-01.
 > Results: Phase 1 in [§6](#6-phase-1-results-2026-11-23), Phase 2 in [§7](#7-phase-2-results-2026-11-23), Phase 3 in [§8](#8-phase-3-results-2026-11-23), Phase 4 in [§9](#9-phase-4-results-2026-11-23), Phase 5 in [§10](#10-phase-5-results-2026-11-23), Phase 6 in [§11](#11-phase-6-results-2026-11-24), Phase 7 in [§12](#12-phase-7-results-2026-11-24), Phase 8 in [§13](#13-phase-8-results-2026-11-24).
 
 ## 1. Phase overview
@@ -16,7 +16,7 @@
 | 6     | Approval and fix workflow                          | ✅ Complete (2026-11-24)    |
 | 7     | Angular dashboard (feature build-out)              | ✅ Complete (2026-11-24)    |
 | 8     | Production readiness                               | ✅ Complete (2026-11-24)    |
-| 9     | SaaS: self-service accounts and transactional mail | 🚧 In progress (§15)        |
+| 9     | SaaS: self-service accounts and transactional mail | ✅ Complete (2026-12-01)    |
 | 10    | SaaS: plans, entitlements and usage quotas         | Planned (§14)               |
 | 11    | SaaS: subscription billing                         | Planned (§14)               |
 | 12    | SaaS: self-service provider and AI-key onboarding  | Planned (§14)               |
@@ -728,7 +728,7 @@ Detailed in §15.
 | First SSO providers      | Phase 13  | GitHub and GitLab (users already have them), then generic OIDC                 |
 | Data residency           | Phase 14  | Single region first, or a region per organization                              |
 
-## 15. Phase 9 — Self-service accounts and transactional mail (in progress)
+## 15. Phase 9 — Self-service accounts and transactional mail (complete 2026-12-01)
 
 Branch: `feature/phase-9-saas-accounts` (based on `feature/phase-8-production-readiness`).
 
@@ -797,16 +797,16 @@ is configured.
 
 ### 15.4 Progress
 
-| Step                           | Status                                                                                                                                                                                                                                                                                                       |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1. Mail library                | ✅ Library, config, Mailpit service; 30 + 5 unit tests. Mailpit not started yet (Docker daemon off)                                                                                                                                                                                                          |
-| 2. Worker delivery             | 🟡 Implemented with unit tests; end-to-end suite written, not yet run (Docker stopped)                                                                                                                                                                                                                       |
-| 3. Self-service password reset | 🟡 API (`POST /v1/auth/password-reset`, `GET /v1/auth/features`) and dashboard page with unit tests; HTTP end-to-end test pending infrastructure                                                                                                                                                             |
-| 4. E-mail verification         | 🟡 `users.email_verified_at`, `user_setup_tokens.delivered_by_email` (migration written by hand, not yet applied); session and Account page show the state; integration tests written, pending infrastructure                                                                                                |
-| 5. Sign-up                     | 🟡 ADR-041; `POST /v1/auth/signup` (off by default, needs mail), `SIGNUP` link purpose (migration by hand), sign-up page and link; unit tests pass, integration tests pending infrastructure                                                                                                                 |
-| 6. Invitations with consent    | 🟡 ADR-042; `organization_invitations` (migration by hand), invite/resend/revoke, accept or decline signed in, link acceptance for new addresses, direct adds removed; worker invitation mail; 50 invitations per organization per day; unit tests pass, integration tests rewritten, pending infrastructure |
-| 7. Dashboard                   | 🟡 Sign-up, forgot-password, invitation link and Invitations pages; Members page with invitations; header count. Not yet checked in a browser                                                                                                                                                                |
-| 8. Docs                        | ✅ SECURITY §2h, DEPLOYMENT §3a (SMTP, SPF/DKIM/DMARC), OPERATIONS (mail alerts and runbook), API_DESIGN, DATABASE_DESIGN, LOCAL_DEVELOPMENT, ARCHITECTURE; ADR-035 amended, ADR-040–042 accepted                                                                                                            |
+| Step                           | Status                                                                                            |
+| ------------------------------ | ------------------------------------------------------------------------------------------------- |
+| 1. Mail library                | ✅ `@acra/mail` (SMTP adapter, escaped templates), `MAIL_*` settings, Mailpit service             |
+| 2. Worker delivery             | ✅ `mail` queue (ids only), worker-minted links, retries, audit and metrics                       |
+| 3. Self-service password reset | ✅ `POST /v1/auth/password-reset`, `GET /v1/auth/features`, forgot-password page                  |
+| 4. E-mail verification         | ✅ `email_verified_at`; only e-mailed links verify                                                |
+| 5. Sign-up                     | ✅ ADR-041; `POST /v1/auth/signup` (off by default), sign-up page                                 |
+| 6. Invitations with consent    | ✅ ADR-042; invitations replace direct adds; per-organization and per-account budgets             |
+| 7. Dashboard                   | ✅ Sign-up, forgot-password, invitation link, Invitations and Members pages; checked in a browser |
+| 8. Docs                        | ✅ SECURITY §2h, DEPLOYMENT §3a, OPERATIONS, API_DESIGN, DATABASE_DESIGN, LOCAL_DEVELOPMENT, ADRs |
 
 **Also added during the docs review:** a per-account invitation budget (100 per day across all organizations),
 because anyone can create organizations; and the `mail` queue in the API's `acra_queue_jobs` gauge, which the
@@ -820,14 +820,20 @@ documented backlog alert needs.
   tests load the committed env templates exactly as the containers see them.
 - `apps/dashboard/src/styles.scss` (UI refresh on the Phase 8 branch) failed `pnpm format:check` in CI.
 
-### 15.5 Remaining before Phase 9 is complete
+### 15.5 Verification (2026-12-01)
 
-By the project rule (§1), Phase 9 is complete only when the integration tests pass. They need Docker, which was
-stopped during the whole phase:
+| Acceptance criterion                                                 | Result                                                                                                                                                                                                                                     |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pnpm check` and `pnpm test:integration` pass                        | ✅ 29 projects; 469 unit tests (1 skipped, Windows symlink); 304 integration tests in 8 projects, run uncached                                                                                                                             |
+| Hand-written migrations match the schema                             | ✅ All 9 migrations applied to the test database; `prisma migrate diff` from the database to the schema is empty                                                                                                                           |
+| Templates escape every interpolated value                            | ✅ Unit tests with hostile names; live mail shows `Nia &lt;b&gt;Ortiz&lt;/b&gt;` in HTML                                                                                                                                                   |
+| No raw token in Redis, the database or logs                          | ✅ Integration tests inspect job payloads, token rows and audit metadata                                                                                                                                                                   |
+| Sign-up and reset answer identically for known and unknown addresses | ✅ Same 202 with no body, live and in tests; both rate limited                                                                                                                                                                             |
+| Real SMTP, following the link to a signed-in session                 | ✅ Live run: built API and worker (test database) → Mailpit → link → session. 34 checks: sign-up, notice for an existing address, reset (old password and session revoked), invitation of a new address, invitation of an existing account |
+| An existing account joins only by accepting                          | ✅ Integration tests and live run (a link cannot set its password: 409; not a member before accepting)                                                                                                                                     |
+| Unchanged behaviour without mail                                     | ✅ Env-template tests: mail and sign-up off with `.env.production.example`; links shown to admins                                                                                                                                          |
 
-1. `pnpm infra:up`, apply the three Phase 9 migrations (written by hand) and compare them with the schema
-   (`prisma migrate diff`).
-2. `pnpm test:integration`: the mail suite (worker), the rewritten dashboard API suite, the tenant route matrix.
-3. One end-to-end test through API, worker and SMTP: request → mail → link → signed-in session.
-4. A browser check of the new pages with Mailpit (sign-up, forgot password, invitation link, Invitations,
-   Members).
+Browser check (headless Edge, real API data): sign-in page with reset and sign-up links, sign-up, forgot
+password, invitation link page, Invitations page with header count, Members page with pending invitations.
+
+Not verified: delivery through a real mail provider (SPF/DKIM/DMARC), and the Docker images (built in CI).

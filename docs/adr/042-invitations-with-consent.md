@@ -1,6 +1,6 @@
 # ADR-042: Organization invitations that the invitee accepts
 
-**Status:** Accepted (Phase 9) · implemented; integration tests written but not yet run · 2026-11-30
+**Status:** Accepted (Phase 9) · 2026-11-30
 
 ## Context
 
