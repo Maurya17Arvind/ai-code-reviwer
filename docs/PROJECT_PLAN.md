@@ -1,6 +1,6 @@
 # Project Plan — AI Code Review Agent
 
-> Status: **Phase 9 complete (2026-12-01). SaaS roadmap (Phases 10–15) in §14; Phase 10 next.** Last updated: 2026-12-01.
+> Status: **Phase 9 complete (2026-12-01). Phase 10 in progress (§16). SaaS roadmap in §14.** Last updated: 2026-12-01.
 > Results: Phase 1 in [§6](#6-phase-1-results-2026-11-23), Phase 2 in [§7](#7-phase-2-results-2026-11-23), Phase 3 in [§8](#8-phase-3-results-2026-11-23), Phase 4 in [§9](#9-phase-4-results-2026-11-23), Phase 5 in [§10](#10-phase-5-results-2026-11-23), Phase 6 in [§11](#11-phase-6-results-2026-11-24), Phase 7 in [§12](#12-phase-7-results-2026-11-24), Phase 8 in [§13](#13-phase-8-results-2026-11-24).
 
 ## 1. Phase overview
@@ -17,7 +17,7 @@
 | 7     | Angular dashboard (feature build-out)              | ✅ Complete (2026-11-24)    |
 | 8     | Production readiness                               | ✅ Complete (2026-11-24)    |
 | 9     | SaaS: self-service accounts and transactional mail | ✅ Complete (2026-12-01)    |
-| 10    | SaaS: plans, entitlements and usage quotas         | Planned (§14)               |
+| 10    | SaaS: plans, entitlements and usage quotas         | 🚧 In progress (§16)        |
 | 11    | SaaS: subscription billing                         | Planned (§14)               |
 | 12    | SaaS: self-service provider and AI-key onboarding  | Planned (§14)               |
 | 13    | SaaS: identity hardening (SSO, MFA, API tokens)    | Planned (§14)               |
@@ -837,3 +837,81 @@ Browser check (headless Edge, real API data): sign-in page with reset and sign-u
 password, invitation link page, Invitations page with header count, Members page with pending invitations.
 
 Not verified: delivery through a real mail provider (SPF/DKIM/DMARC), and the Docker images (built in CI).
+
+## 16. Phase 10 — Plans, entitlements and usage quotas (in progress)
+
+Branch: `feature/phase-10-plans-quotas` (based on `feature/phase-9-saas-accounts`).
+
+**Goal:** every organization is on a plan. The plan decides how much it may use: repositories, members, reviews
+and AI spend per period, and whether fix proposals are offered. Usage is measured from data the platform already
+records, and limits are enforced where the work happens. Billing comes in Phase 11; until then an operator
+assigns plans. Self-hosted installations keep unlimited use: enforcement is off until `PLANS_ENFORCED=true`.
+
+### 16.1 Steps
+
+1. **Plan catalogue (ADR-043).**
+   - New library `@acra/entitlements` (`scope:node`, `type:domain`), pure and dependency-free.
+   - Plans `free`, `team` and `business` with their entitlements, plus `unlimited` for installations that do not
+     enforce plans.
+   - Resolver: plan + enforcement flag → effective entitlements.
+2. **Subscription record.**
+   - Table `organization_subscriptions`: one row per organization with plan, status, current period and who
+     assigned it.
+   - With enforcement on, a new organization starts on `free`; an organization without a row counts as `free`.
+   - Periods are calendar months (UTC) until billing provides its own.
+3. **Usage meter.** Per organization and period, from existing data:
+   - reviews that ran (review sessions, excluding skipped ones);
+   - AI spend (`model_executions.cost_micros`);
+   - active repositories;
+   - members plus pending invitations.
+4. **Enforcement points.**
+   - **Reviews (worker):** before any AI call, a review over the period's review quota or AI spend cap is
+     skipped with a clear reason, audited and counted in metrics.
+   - **Fix proposals:** off when the plan does not include them, on top of the organization policy (ADR-036).
+   - **Repositories:** activating one over the limit is refused; repositories registered automatically
+     (GitHub installations, GitLab connect) over the limit are registered inactive.
+   - **Members:** inviting is refused when members plus pending invitations reach the limit; accepting
+     re-checks it.
+5. **API and dashboard.**
+   - `GET /v1/organizations/:id/plan`: plan, entitlements, usage and period.
+   - A "Plan and usage" page with usage against each limit.
+   - Warnings at 80 % and at the limit; refusals that say which limit was reached.
+6. **Operator CLI.** `plans-assign --org <slug> --plan <id>` and `plans-show --org <slug>`, audited.
+7. **Docs.** ADR-043, SECURITY.md, OPERATIONS.md (quota alerts), API_DESIGN.md, DATABASE_DESIGN.md.
+
+### 16.2 Acceptance criteria
+
+- `pnpm check` and `pnpm test:integration` pass for all projects.
+- With `PLANS_ENFORCED=false`, behaviour is unchanged from Phase 9 (tests run with both settings).
+- Each enforcement point has an integration test at, below and over its limit.
+- Usage shown to the organization equals what enforcement counted (same queries).
+- Concurrency is bounded and documented. Parallel reviews may overshoot a quota by at most the number of
+  concurrent workers; repository and member limits are exact (checked in a transaction).
+- Refusals never leak another organization's data, and limits are checked server-side only.
+
+### 16.3 Out of scope for Phase 10
+
+- Payments, invoices, trials and self-service plan changes (Phase 11).
+- Per-organization AI keys (Phase 12).
+- Usage-based billing of overages; limits are hard caps in this phase.
+- Data-retention limits per plan (Phase 14).
+
+### 16.4 Default plan limits (proposed; adjustable in `@acra/entitlements`)
+
+| Plan       | Repositories | Members (incl. pending invitations) | Reviews / month | AI spend / month | Fix proposals |
+| ---------- | ------------ | ----------------------------------- | --------------- | ---------------- | ------------- |
+| `free`     | 2            | 3                                   | 50              | US$ 5            | no            |
+| `team`     | 20           | 25                                  | 1,000           | US$ 200          | yes           |
+| `business` | 200          | 250                                 | 10,000          | US$ 2,000        | yes           |
+
+### 16.5 Progress
+
+| Step                   | Status                                                                                                                             |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Plan catalogue      | ✅ `@acra/entitlements` (plans, unlimited, calendar periods, limit statuses); `PLANS_ENFORCED` (off by default) for API and worker |
+| 2. Subscription record | —                                                                                                                                  |
+| 3. Usage meter         | —                                                                                                                                  |
+| 4. Enforcement points  | —                                                                                                                                  |
+| 5. API and dashboard   | —                                                                                                                                  |
+| 6. Operator CLI        | —                                                                                                                                  |
+| 7. Docs                | —                                                                                                                                  |
