@@ -2,6 +2,7 @@ import {
   allows,
   calendarMonth,
   DEFAULT_PLAN,
+  effectivePeriod,
   exhausted,
   isPlanId,
   limitMessage,
@@ -50,6 +51,29 @@ describe('resolveEntitlements', () => {
         entitlements: PLANS[DEFAULT_PLAN].entitlements,
       });
     }
+  });
+});
+
+describe('subscription status', () => {
+  it('falls back to the default plan when canceled, and keeps the plan while past due', () => {
+    expect(resolveEntitlements({ enforced: true, planId: 'team', status: 'CANCELED' }).planId).toBe(DEFAULT_PLAN);
+    expect(resolveEntitlements({ enforced: true, planId: 'team', status: 'PAST_DUE' }).planId).toBe('team');
+    expect(resolveEntitlements({ enforced: true, planId: 'team', status: 'TRIALING' }).planId).toBe('team');
+  });
+});
+
+describe('effectivePeriod', () => {
+  const at = new Date('2026-12-10T10:00:00Z');
+  it('uses a billing period that covers the moment', () => {
+    const billing = { start: new Date('2026-11-25T00:00:00Z'), end: new Date('2026-12-25T00:00:00Z') };
+    expect(effectivePeriod(billing, at)).toEqual(billing);
+  });
+  it('falls back to the calendar month without a billing period or after it lapsed', () => {
+    const month = calendarMonth(at);
+    expect(effectivePeriod(null, at)).toEqual(month);
+    expect(effectivePeriod({ start: null, end: null }, at)).toEqual(month);
+    const lapsed = { start: new Date('2026-10-25T00:00:00Z'), end: new Date('2026-11-25T00:00:00Z') };
+    expect(effectivePeriod(lapsed, at)).toEqual(month);
   });
 });
 

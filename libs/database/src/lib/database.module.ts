@@ -7,6 +7,7 @@ import { InsightsStore } from './stores/insights-store';
 import { MaintenanceStore } from './stores/maintenance-store';
 import { OrganizationStore } from './stores/organization-store';
 import { InvitationStore } from './stores/invitation-store';
+import { PlanStore } from './stores/plan-store';
 import { ReviewStore } from './stores/review-store';
 import { PRISMA_CLIENT } from './tokens';
 
@@ -47,6 +48,7 @@ export class DatabaseModule {
         AuthStore,
         OrganizationStore,
         InvitationStore,
+        PlanStore,
         InsightsStore,
         MaintenanceStore,
       ],
@@ -59,6 +61,7 @@ export class DatabaseModule {
         AuthStore,
         OrganizationStore,
         InvitationStore,
+        PlanStore,
         InsightsStore,
         MaintenanceStore,
       ],

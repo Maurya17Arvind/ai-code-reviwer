@@ -65,6 +65,7 @@ model Organization {
   approvals    ApprovalRequest[]
   settings     OrganizationSettings?
   invitations  OrganizationInvitation[]
+  subscription OrganizationSubscription?
 
   @@map("organizations")
 }
@@ -88,15 +89,16 @@ model User {
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(3)
 
-  memberships         OrganizationMember[]
-  auditLogs           AuditLog[]
-  requestedApproval   ApprovalRequest[]        @relation("ApprovalRequestedBy")
-  decidedApproval     ApprovalRequest[]        @relation("ApprovalDecidedBy")
-  sessions            UserSession[]
-  setupTokens         UserSetupToken[]         @relation("SetupTokenUser")
-  issuedSetupTokens   UserSetupToken[]         @relation("SetupTokenIssuer")
-  sentInvitations     OrganizationInvitation[] @relation("InvitationInviter")
-  acceptedInvitations OrganizationInvitation[] @relation("InvitationAcceptedBy")
+  memberships           OrganizationMember[]
+  auditLogs             AuditLog[]
+  requestedApproval     ApprovalRequest[]          @relation("ApprovalRequestedBy")
+  decidedApproval       ApprovalRequest[]          @relation("ApprovalDecidedBy")
+  sessions              UserSession[]
+  setupTokens           UserSetupToken[]           @relation("SetupTokenUser")
+  issuedSetupTokens     UserSetupToken[]           @relation("SetupTokenIssuer")
+  assignedSubscriptions OrganizationSubscription[] @relation("SubscriptionAssignedBy")
+  sentInvitations       OrganizationInvitation[]   @relation("InvitationInviter")
+  acceptedInvitations   OrganizationInvitation[]   @relation("InvitationAcceptedBy")
 
   @@map("users")
 }
@@ -605,4 +607,36 @@ model OrganizationInvitation {
   @@index([organizationId, createdAt(sort: Desc)])
   @@index([email])
   @@map("organization_invitations")
+}
+
+/// Subscription status (ADR-043). CANCELED falls back to the default plan; the others keep the plan.
+enum SubscriptionStatus {
+  ACTIVE
+  TRIALING
+  PAST_DUE
+  CANCELED
+
+  @@map("subscription_status")
+}
+
+/// The plan of an organization (Phase 10, ADR-043). No row = the default plan while plans are enforced.
+/// Assigned by an operator now, by billing from Phase 11.
+model OrganizationSubscription {
+  organizationId     String             @id @map("organization_id") @db.Uuid
+  /// Plan id from @acra/entitlements (CHECK: free, team, business).
+  plan               String             @db.VarChar(40)
+  status             SubscriptionStatus @default(ACTIVE)
+  /// Billing period; both null = calendar months (UTC). CHECK: both set or both null, start < end.
+  currentPeriodStart DateTime?          @map("current_period_start") @db.Timestamptz(3)
+  currentPeriodEnd   DateTime?          @map("current_period_end") @db.Timestamptz(3)
+  /// operator | billing (CHECK).
+  source             String             @db.VarChar(20)
+  assignedById       String?            @map("assigned_by_id") @db.Uuid
+  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  assignedBy   User?        @relation("SubscriptionAssignedBy", fields: [assignedById], references: [id], onDelete: Restrict)
+
+  @@map("organization_subscriptions")
 }

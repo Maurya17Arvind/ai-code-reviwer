@@ -78,15 +78,24 @@ export function isPlanId(value: string): value is PlanId {
   return (PLAN_IDS as readonly string[]).includes(value);
 }
 
+/** Subscription status as stored (ADR-043). */
+export type SubscriptionStatus = 'ACTIVE' | 'TRIALING' | 'PAST_DUE' | 'CANCELED';
+
 /**
  * Effective entitlements. With enforcement off everything is unlimited; with it on, the subscription's plan
- * decides, and an unknown or missing plan falls back to the default (never to unlimited).
+ * decides. A missing or unknown plan, or a canceled subscription, falls back to the default plan (never to
+ * unlimited). Past-due subscriptions keep their plan; grace periods are billing's decision (Phase 11).
  */
-export function resolveEntitlements(input: { enforced: boolean; planId: string | null | undefined }): {
+export function resolveEntitlements(input: {
+  enforced: boolean;
+  planId: string | null | undefined;
+  status?: SubscriptionStatus | null;
+}): {
   readonly planId: PlanId | 'unlimited';
   readonly entitlements: Entitlements;
 } {
   if (!input.enforced) return { planId: 'unlimited', entitlements: UNLIMITED };
-  const planId = input.planId && isPlanId(input.planId) ? input.planId : DEFAULT_PLAN;
+  const usable = input.status !== 'CANCELED' && input.planId && isPlanId(input.planId);
+  const planId = usable ? (input.planId as PlanId) : DEFAULT_PLAN;
   return { planId, entitlements: PLANS[planId].entitlements };
 }

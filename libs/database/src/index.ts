@@ -6,6 +6,7 @@ export * from './lib/stores/approval-store';
 export * from './lib/stores/auth-store';
 export * from './lib/stores/organization-store';
 export * from './lib/stores/invitation-store';
+export * from './lib/stores/plan-store';
 export * from './lib/stores/insights-store';
 export * from './lib/stores/maintenance-store';
 export { Prisma } from './generated/prisma/client';

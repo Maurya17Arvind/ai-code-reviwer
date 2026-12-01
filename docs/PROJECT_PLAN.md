@@ -906,12 +906,12 @@ assigns plans. Self-hosted installations keep unlimited use: enforcement is off 
 
 ### 16.5 Progress
 
-| Step                   | Status                                                                                                                             |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Plan catalogue      | ✅ `@acra/entitlements` (plans, unlimited, calendar periods, limit statuses); `PLANS_ENFORCED` (off by default) for API and worker |
-| 2. Subscription record | —                                                                                                                                  |
-| 3. Usage meter         | —                                                                                                                                  |
-| 4. Enforcement points  | —                                                                                                                                  |
-| 5. API and dashboard   | —                                                                                                                                  |
-| 6. Operator CLI        | —                                                                                                                                  |
-| 7. Docs                | —                                                                                                                                  |
+| Step                   | Status                                                                                                                                             |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Plan catalogue      | ✅ `@acra/entitlements` (plans, unlimited, calendar periods, limit statuses); `PLANS_ENFORCED` (off by default) for API and worker                 |
+| 2. Subscription record | ✅ `organization_subscriptions` (migration 20261201120000; CHECK plan, source, period), `PlanStore.assignPlan` with audit; canceled → free         |
+| 3. Usage meter         | ✅ `PlanStore.measureUsage`/`snapshot`: active repositories, members + pending invitations, reviews that ran, AI spend; billing or calendar period |
+| 4. Enforcement points  | —                                                                                                                                                  |
+| 5. API and dashboard   | —                                                                                                                                                  |
+| 6. Operator CLI        | —                                                                                                                                                  |
+| 7. Docs                | —                                                                                                                                                  |

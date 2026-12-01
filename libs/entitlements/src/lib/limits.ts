@@ -13,6 +13,20 @@ export function calendarMonth(at: Date): Period {
   return { start, end };
 }
 
+/**
+ * The period usage is measured in: the subscription's billing period while it covers `at`, otherwise the
+ * calendar month. A lapsed billing period (not renewed) therefore never freezes or resets usage oddly.
+ */
+export function effectivePeriod(
+  billing: { start: Date | null; end: Date | null } | null | undefined,
+  at: Date,
+): Period {
+  if (billing?.start && billing.end && billing.start <= at && at < billing.end) {
+    return { start: billing.start, end: billing.end };
+  }
+  return calendarMonth(at);
+}
+
 /** Usage of one organization, as measured from recorded data. */
 export interface Usage {
   readonly repositories: number;
