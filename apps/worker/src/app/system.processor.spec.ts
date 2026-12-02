@@ -12,7 +12,13 @@ describe('SystemProcessor', () => {
   const store = {
     run: (input: { now: Date; stuckAfterMs: number; retentionMs: number }) => {
       runs.push(input);
-      return Promise.resolve({ stuckReviewsFailed: 2, approvalsExpired: 1, sessionsPurged: 0, setupTokensPurged: 0 });
+      return Promise.resolve({
+        stuckReviewsFailed: 2,
+        approvalsExpired: 1,
+        sessionsPurged: 0,
+        setupTokensPurged: 0,
+        stripeEventsPurged: 0,
+      });
     },
   } as unknown as MaintenanceStore;
   const metrics = new WorkerMetrics();

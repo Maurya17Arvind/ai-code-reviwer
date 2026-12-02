@@ -84,18 +84,31 @@ export type SubscriptionStatus = 'ACTIVE' | 'TRIALING' | 'PAST_DUE' | 'CANCELED'
 /**
  * Effective entitlements. With enforcement off everything is unlimited; with it on, the subscription's plan
  * decides. A missing or unknown plan, or a canceled subscription, falls back to the default plan (never to
- * unlimited). Past-due subscriptions keep their plan; grace periods are billing's decision (Phase 11).
+ * unlimited). A past-due subscription keeps its plan until its grace period ends (`graceEndsAt`, set by billing;
+ * ADR-044), then the default plan applies. Past due without a grace end (operator-assigned) keeps the plan.
  */
 export function resolveEntitlements(input: {
   enforced: boolean;
   planId: string | null | undefined;
   status?: SubscriptionStatus | null;
+  graceEndsAt?: Date | null;
+  now?: Date;
 }): {
   readonly planId: PlanId | 'unlimited';
   readonly entitlements: Entitlements;
 } {
   if (!input.enforced) return { planId: 'unlimited', entitlements: UNLIMITED };
-  const usable = input.status !== 'CANCELED' && input.planId && isPlanId(input.planId);
+  const usable = input.status !== 'CANCELED' && !graceExpired(input) && input.planId && isPlanId(input.planId);
   const planId = usable ? (input.planId as PlanId) : DEFAULT_PLAN;
   return { planId, entitlements: PLANS[planId].entitlements };
+}
+
+/** Whether a past-due subscription's grace period is over at `now` (the end itself is no longer covered). */
+export function graceExpired(input: {
+  status?: SubscriptionStatus | null;
+  graceEndsAt?: Date | null;
+  now?: Date;
+}): boolean {
+  if (input.status !== 'PAST_DUE' || !input.graceEndsAt) return false;
+  return (input.now ?? new Date()).getTime() >= input.graceEndsAt.getTime();
 }

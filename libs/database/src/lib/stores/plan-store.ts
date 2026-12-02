@@ -23,7 +23,28 @@ export interface SubscriptionRecord {
   readonly currentPeriodStart: Date | null;
   readonly currentPeriodEnd: Date | null;
   readonly source: 'operator' | 'billing';
+  /** Billing (Phase 11): cancellation scheduled for the period end, and past-due grace. */
+  readonly cancelAtPeriodEnd: boolean;
+  readonly pastDueSince: Date | null;
+  readonly graceEndsAt: Date | null;
   readonly updatedAt: Date;
+}
+
+export const SUBSCRIPTION_SELECT = {
+  plan: true,
+  status: true,
+  currentPeriodStart: true,
+  currentPeriodEnd: true,
+  source: true,
+  cancelAtPeriodEnd: true,
+  pastDueSince: true,
+  graceEndsAt: true,
+  updatedAt: true,
+} as const;
+
+/** Maps a selected row; anything but "billing" is an operator row. */
+export function toSubscriptionRecord(row: Omit<SubscriptionRecord, 'source'> & { source: string }): SubscriptionRecord {
+  return { ...row, source: row.source === 'billing' ? 'billing' : 'operator' };
 }
 
 /** Everything about an organization's plan at one moment, from one set of queries. */
@@ -48,27 +69,21 @@ export class PlanStore {
   async getSubscription(tenant: TenantContext): Promise<SubscriptionRecord | null> {
     const row = await this.prisma.organizationSubscription.findUnique({
       where: { organizationId: tenant.organizationId },
-      select: {
-        plan: true,
-        status: true,
-        currentPeriodStart: true,
-        currentPeriodEnd: true,
-        source: true,
-        updatedAt: true,
-      },
+      select: SUBSCRIPTION_SELECT,
     });
-    return row ? { ...row, source: row.source === 'billing' ? 'billing' : 'operator' } : null;
+    return row ? toSubscriptionRecord(row) : null;
   }
 
   /**
-   * Assigns a plan (operator now, billing in Phase 11) and audits the change at organization level. Without a
-   * user (operator CLI) the platform is the actor.
+   * Assigns a plan as an operator and audits the change at organization level. Without a user (operator CLI)
+   * the platform is the actor. The row stops following Stripe: billing fields are cleared, so a later
+   * cancellation of the old Stripe subscription does not undo the assignment (ADR-044). Billing writes go
+   * through BillingStore.
    */
   async assignPlan(
     tenant: TenantContext,
     input: {
       plan: PlanId;
-      source: 'operator' | 'billing';
       assignedById: string | null;
       status?: SubscriptionStatus;
       period?: { start: Date; end: Date } | null;
@@ -78,20 +93,26 @@ export class PlanStore {
     return this.prisma.$transaction(async (tx) => {
       const before = await tx.organizationSubscription.findUnique({
         where: { organizationId: tenant.organizationId },
-        select: { plan: true, status: true },
+        select: { plan: true, status: true, source: true },
       });
       const data = {
         plan: input.plan,
         status: input.status ?? 'ACTIVE',
-        source: input.source,
+        source: 'operator',
         assignedById: input.assignedById,
         currentPeriodStart: input.period?.start ?? null,
         currentPeriodEnd: input.period?.end ?? null,
+        stripeSubscriptionId: null,
+        stripePriceId: null,
+        cancelAtPeriodEnd: false,
+        pastDueSince: null,
+        graceEndsAt: null,
       } as const;
       const row = await tx.organizationSubscription.upsert({
         where: { organizationId: tenant.organizationId },
         create: { organizationId: tenant.organizationId, ...data },
         update: data,
+        select: SUBSCRIPTION_SELECT,
       });
       await tx.auditLog.create({
         data: {
@@ -104,30 +125,22 @@ export class PlanStore {
           metadata: {
             plan: input.plan,
             status: data.status,
-            source: input.source,
+            source: 'operator',
             previousPlan: before?.plan ?? null,
             previousStatus: before?.status ?? null,
+            previousSource: before?.source ?? null,
           } as Prisma.InputJsonValue,
           requestId: context.requestId ?? null,
         },
       });
-      return {
-        plan: row.plan,
-        status: row.status,
-        currentPeriodStart: row.currentPeriodStart,
-        currentPeriodEnd: row.currentPeriodEnd,
-        source: input.source,
-        updatedAt: row.updatedAt,
-      };
+      return toSubscriptionRecord(row);
     });
   }
 
   /** Entitlements only (no usage queries), for checks inside other stores' transactions. */
-  async entitlementsFor(tenant: TenantContext, enforced: boolean): Promise<Entitlements> {
+  async entitlementsFor(tenant: TenantContext, enforced: boolean, now = new Date()): Promise<Entitlements> {
     if (!enforced) return resolveEntitlements({ enforced, planId: null }).entitlements;
-    const subscription = await this.getSubscription(tenant);
-    return resolveEntitlements({ enforced, planId: subscription?.plan, status: subscription?.status ?? null })
-      .entitlements;
+    return resolveEntitlements(resolverInput(await this.getSubscription(tenant), enforced, now)).entitlements;
   }
 
   /** Records that a plan limit stopped work (organization audit log, the platform as actor). */
@@ -175,11 +188,7 @@ export class PlanStore {
   async snapshot(tenant: TenantContext, options: { enforced: boolean; now?: Date }): Promise<PlanSnapshot> {
     const now = options.now ?? new Date();
     const subscription = await this.getSubscription(tenant);
-    const { planId, entitlements } = resolveEntitlements({
-      enforced: options.enforced,
-      planId: subscription?.plan,
-      status: subscription?.status ?? null,
-    });
+    const { planId, entitlements } = resolveEntitlements(resolverInput(subscription, options.enforced, now));
     const period = effectivePeriod(
       subscription ? { start: subscription.currentPeriodStart, end: subscription.currentPeriodEnd } : null,
       now,
@@ -195,4 +204,14 @@ export class PlanStore {
       limits: limitStatuses(entitlements, usage),
     };
   }
+}
+
+function resolverInput(subscription: SubscriptionRecord | null, enforced: boolean, now: Date) {
+  return {
+    enforced,
+    planId: subscription?.plan,
+    status: subscription?.status ?? null,
+    graceEndsAt: subscription?.graceEndsAt ?? null,
+    now,
+  };
 }

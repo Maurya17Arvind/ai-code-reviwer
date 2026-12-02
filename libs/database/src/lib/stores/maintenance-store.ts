@@ -7,6 +7,7 @@ export interface MaintenanceResult {
   readonly approvalsExpired: number;
   readonly sessionsPurged: number;
   readonly setupTokensPurged: number;
+  readonly stripeEventsPurged: number;
 }
 
 /**
@@ -49,6 +50,8 @@ export class MaintenanceStore {
     const tokens = await this.prisma.userSetupToken.deleteMany({
       where: { OR: [{ expiresAt: { lt: purgeBefore } }, { usedAt: { lt: purgeBefore } }] },
     });
+    // Stripe retries a webhook for up to 3 days; past the retention a replay is refused by its signature age.
+    const stripeEvents = await this.prisma.stripeEvent.deleteMany({ where: { processedAt: { lt: purgeBefore } } });
 
     if (stuck.count + expired.count > 0) {
       await this.prisma.auditLog.create({
@@ -66,6 +69,7 @@ export class MaintenanceStore {
       approvalsExpired: expired.count,
       sessionsPurged: sessions.count,
       setupTokensPurged: tokens.count,
+      stripeEventsPurged: stripeEvents.count,
     };
   }
 }

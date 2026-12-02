@@ -4,6 +4,7 @@ import {
   DEFAULT_PLAN,
   effectivePeriod,
   exhausted,
+  graceExpired,
   isPlanId,
   limitMessage,
   limitStatuses,
@@ -59,6 +60,19 @@ describe('subscription status', () => {
     expect(resolveEntitlements({ enforced: true, planId: 'team', status: 'CANCELED' }).planId).toBe(DEFAULT_PLAN);
     expect(resolveEntitlements({ enforced: true, planId: 'team', status: 'PAST_DUE' }).planId).toBe('team');
     expect(resolveEntitlements({ enforced: true, planId: 'team', status: 'TRIALING' }).planId).toBe('team');
+  });
+
+  it('keeps a past-due plan during the grace period and applies the default plan from its end', () => {
+    const graceEndsAt = new Date('2026-12-09T10:00:00Z');
+    const at = (iso: string) =>
+      resolveEntitlements({ enforced: true, planId: 'team', status: 'PAST_DUE', graceEndsAt, now: new Date(iso) });
+    expect(at('2026-12-09T09:59:59.999Z').planId).toBe('team');
+    expect(at('2026-12-09T10:00:00Z').planId).toBe(DEFAULT_PLAN);
+    expect(at('2026-12-09T10:00:00Z').entitlements).toBe(PLANS[DEFAULT_PLAN].entitlements);
+    expect(graceExpired({ status: 'PAST_DUE', graceEndsAt, now: new Date('2026-12-10T00:00:00Z') })).toBe(true);
+    // A grace end only matters while past due (e.g. the payment succeeded and the row is ACTIVE again).
+    expect(graceExpired({ status: 'ACTIVE', graceEndsAt, now: new Date('2027-01-01T00:00:00Z') })).toBe(false);
+    expect(graceExpired({ status: 'PAST_DUE', graceEndsAt: null })).toBe(false);
   });
 });
 

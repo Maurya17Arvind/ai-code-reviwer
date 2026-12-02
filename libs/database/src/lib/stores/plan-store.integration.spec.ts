@@ -117,7 +117,6 @@ describe('PlanStore (integration: PostgreSQL)', () => {
     // A billing period that starts later excludes the early review and spend.
     await store.assignPlan(tenant, {
       plan: 'team',
-      source: 'billing',
       assignedById: null,
       period: { start: new Date('2026-12-10T00:00:00Z'), end: new Date('2027-01-10T00:00:00Z') },
     });
@@ -130,8 +129,8 @@ describe('PlanStore (integration: PostgreSQL)', () => {
     const org = await organization();
     const admin = await user();
     const tenant = { organizationId: org.id };
-    await store.assignPlan(tenant, { plan: 'business', source: 'operator', assignedById: null });
-    await store.assignPlan(tenant, { plan: 'team', source: 'operator', assignedById: admin.id }, { requestId: 'r-1' });
+    await store.assignPlan(tenant, { plan: 'business', assignedById: null });
+    await store.assignPlan(tenant, { plan: 'team', assignedById: admin.id }, { requestId: 'r-1' });
     expect(await store.getSubscription(tenant)).toMatchObject({ plan: 'team', status: 'ACTIVE', source: 'operator' });
 
     const audits = await prisma.auditLog.findMany({
@@ -145,7 +144,7 @@ describe('PlanStore (integration: PostgreSQL)', () => {
     expect(audits[1]?.metadata).toMatchObject({ plan: 'team', previousPlan: 'business', source: 'operator' });
     expect(audits[1]?.requestId).toBe('r-1');
 
-    await store.assignPlan(tenant, { plan: 'team', source: 'billing', assignedById: null, status: 'CANCELED' });
+    await store.assignPlan(tenant, { plan: 'team', assignedById: null, status: 'CANCELED' });
     expect((await store.snapshot(tenant, { enforced: true })).planId).toBe('free');
   });
 

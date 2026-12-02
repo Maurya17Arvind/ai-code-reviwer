@@ -55,17 +55,19 @@ model Organization {
   updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
 
-  members      OrganizationMember[]
-  repositories Repository[]
-  auditLogs    AuditLog[]
-  connections  ProviderConnection[]
-  sessions     ReviewSession[]
-  findings     ReviewFinding[]
-  fixes        ProposedFix[]
-  approvals    ApprovalRequest[]
-  settings     OrganizationSettings?
-  invitations  OrganizationInvitation[]
-  subscription OrganizationSubscription?
+  members        OrganizationMember[]
+  repositories   Repository[]
+  auditLogs      AuditLog[]
+  connections    ProviderConnection[]
+  sessions       ReviewSession[]
+  findings       ReviewFinding[]
+  fixes          ProposedFix[]
+  approvals      ApprovalRequest[]
+  settings       OrganizationSettings?
+  invitations    OrganizationInvitation[]
+  subscription   OrganizationSubscription?
+  billingAccount BillingAccount?
+  stripeEvents   StripeEvent[]
 
   @@map("organizations")
 }
@@ -622,21 +624,63 @@ enum SubscriptionStatus {
 /// The plan of an organization (Phase 10, ADR-043). No row = the default plan while plans are enforced.
 /// Assigned by an operator now, by billing from Phase 11.
 model OrganizationSubscription {
-  organizationId     String             @id @map("organization_id") @db.Uuid
+  organizationId       String             @id @map("organization_id") @db.Uuid
   /// Plan id from @acra/entitlements (CHECK: free, team, business).
-  plan               String             @db.VarChar(40)
-  status             SubscriptionStatus @default(ACTIVE)
+  plan                 String             @db.VarChar(40)
+  status               SubscriptionStatus @default(ACTIVE)
   /// Billing period; both null = calendar months (UTC). CHECK: both set or both null, start < end.
-  currentPeriodStart DateTime?          @map("current_period_start") @db.Timestamptz(3)
-  currentPeriodEnd   DateTime?          @map("current_period_end") @db.Timestamptz(3)
+  currentPeriodStart   DateTime?          @map("current_period_start") @db.Timestamptz(3)
+  currentPeriodEnd     DateTime?          @map("current_period_end") @db.Timestamptz(3)
   /// operator | billing (CHECK).
-  source             String             @db.VarChar(20)
-  assignedById       String?            @map("assigned_by_id") @db.Uuid
-  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  source               String             @db.VarChar(20)
+  assignedById         String?            @map("assigned_by_id") @db.Uuid
+  /// Stripe subscription that drives this row (Phase 11, ADR-044). Set exactly when source = billing (CHECK).
+  stripeSubscriptionId String?            @unique @map("stripe_subscription_id") @db.VarChar(255)
+  stripePriceId        String?            @map("stripe_price_id") @db.VarChar(255)
+  /// The customer canceled; the plan runs to the end of the current period.
+  cancelAtPeriodEnd    Boolean            @default(false) @map("cancel_at_period_end")
+  /// When the subscription became past due, and when its grace period ends (both or neither, CHECK).
+  pastDueSince         DateTime?          @map("past_due_since") @db.Timestamptz(3)
+  graceEndsAt          DateTime?          @map("grace_ends_at") @db.Timestamptz(3)
+  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   assignedBy   User?        @relation("SubscriptionAssignedBy", fields: [assignedById], references: [id], onDelete: Restrict)
 
   @@map("organization_subscriptions")
+}
+
+/// An organization's Stripe customer (Phase 11, ADR-044). Created on the first checkout; no card data.
+model BillingAccount {
+  organizationId   String    @id @map("organization_id") @db.Uuid
+  stripeCustomerId String    @unique @map("stripe_customer_id") @db.VarChar(255)
+  /// Whether the customer exists in Stripe's live mode (false = test mode).
+  livemode         Boolean
+  /// Set when the organization's first trial starts; one trial per organization.
+  trialUsedAt      DateTime? @map("trial_used_at") @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@map("billing_accounts")
+}
+
+/// Processed Stripe webhook events (Phase 11): a delivery is applied at most once. Purged after the
+/// maintenance retention, well after Stripe stops retrying (3 days).
+model StripeEvent {
+  /// Stripe event id (evt_…).
+  id             String   @id @db.VarChar(255)
+  type           String   @db.VarChar(100)
+  livemode       Boolean
+  organizationId String?  @map("organization_id") @db.Uuid
+  /// applied | unchanged | ignored (CHECK).
+  outcome        String   @db.VarChar(20)
+  processedAt    DateTime @default(now()) @map("processed_at") @db.Timestamptz(3)
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@index([processedAt])
+  @@map("stripe_events")
 }

@@ -1,10 +1,10 @@
 import { type ConnectionStore, type PlanSnapshot, type PlanStore, type SubscriptionRecord } from '@acra/database';
 import { isPlanId, type PlanId, PLAN_IDS, PLANS, type SubscriptionStatus } from '@acra/entitlements';
 
-/** Operator plan management (ADR-043, Phase 10). Billing replaces it in Phase 11. */
+/** Operator plan management (ADR-043). With Stripe billing (ADR-044), paying organizations follow Stripe. */
 export interface PlansAdminDeps {
   readonly connections: Pick<ConnectionStore, 'findOrganization'>;
-  readonly plans: Pick<PlanStore, 'assignPlan' | 'snapshot'>;
+  readonly plans: Pick<PlanStore, 'assignPlan' | 'getSubscription' | 'snapshot'>;
   /** PLANS_ENFORCED of this installation. */
   readonly enforced: boolean;
 }
@@ -34,13 +34,16 @@ export async function assignPlan(
     throw new PlansAdminError(`Unknown status "${input.status}". Statuses: ${SUBSCRIPTION_STATUSES.join(', ')}`);
   }
   const tenant = await tenantFor(deps, input.slug);
-  const subscription = await deps.plans.assignPlan(tenant, {
-    plan: input.plan as PlanId,
-    status,
-    source: 'operator',
-    assignedById: null,
-  });
+  const previous = await deps.plans.getSubscription(tenant);
+  const subscription = await deps.plans.assignPlan(tenant, { plan: input.plan as PlanId, status, assignedById: null });
   const notes: string[] = [];
+  if (previous?.source === 'billing') {
+    notes.push(
+      'This organization was billed through Stripe. The assignment replaces the Stripe-driven plan, but a later ' +
+        'change to its Stripe subscription (renewal, upgrade) sets the plan again. Cancel the subscription in ' +
+        'Stripe first if the assigned plan should stay.',
+    );
+  }
   if (!deps.enforced) {
     notes.push('Plans are not enforced on this installation (PLANS_ENFORCED=false): the plan applies once it is on.');
   }
