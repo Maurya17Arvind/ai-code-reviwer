@@ -41,8 +41,8 @@ asynchronously, can be retried, duplicated or delivered out of order, and come f
 - **Grace and trials.**
   - PAST_DUE keeps the paid plan for `BILLING_GRACE_DAYS` (default 7), counted from `past_due_since`, then the
     Free limits apply until payment succeeds.
-  - One 14-day Team trial per organization (`trial_used_at`), without a card (`payment_method_collection:
-if_required`). It is canceled by Stripe if no payment method has been added at the end.
+  - One 14-day Team trial per organization (`trial_used_at`), without a card. Checkout uses
+    `payment_method_collection=if_required`, and Stripe cancels the trial if no payment method was added by the end.
 - **Authorization.** Only OWNERs start checkout or open the portal. Return URLs are built from
   `DASHBOARD_PUBLIC_URL`, never from the request.
 - **Off until configured.** Without `STRIPE_SECRET_KEY`, billing endpoints answer 404 and operators assign plans
