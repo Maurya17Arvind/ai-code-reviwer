@@ -1,6 +1,6 @@
 # Project Plan — AI Code Review Agent
 
-> Status: **Phase 10 complete (2026-12-02). SaaS roadmap (Phases 11–15) in §14; Phase 11 (billing) next.** Last updated: 2026-12-02.
+> Status: **Phase 10 complete (2026-12-02). Phase 11 (Stripe billing) in progress (§17). SaaS roadmap in §14.** Last updated: 2026-12-02.
 > Results: Phase 1 in [§6](#6-phase-1-results-2026-11-23), Phase 2 in [§7](#7-phase-2-results-2026-11-23), Phase 3 in [§8](#8-phase-3-results-2026-11-23), Phase 4 in [§9](#9-phase-4-results-2026-11-23), Phase 5 in [§10](#10-phase-5-results-2026-11-23), Phase 6 in [§11](#11-phase-6-results-2026-11-24), Phase 7 in [§12](#12-phase-7-results-2026-11-24), Phase 8 in [§13](#13-phase-8-results-2026-11-24).
 
 ## 1. Phase overview
@@ -18,7 +18,7 @@
 | 8     | Production readiness                               | ✅ Complete (2026-11-24)    |
 | 9     | SaaS: self-service accounts and transactional mail | ✅ Complete (2026-12-01)    |
 | 10    | SaaS: plans, entitlements and usage quotas         | ✅ Complete (2026-12-02)    |
-| 11    | SaaS: subscription billing                         | Planned (§14)               |
+| 11    | SaaS: subscription billing (Stripe)                | 🚧 In progress (§17)        |
 | 12    | SaaS: self-service provider and AI-key onboarding  | Planned (§14)               |
 | 13    | SaaS: identity hardening (SSO, MFA, API tokens)    | Planned (§14)               |
 | 14    | SaaS: data lifecycle and compliance                | Planned (§14)               |
@@ -942,3 +942,88 @@ code), and the organization layout's sidebar link styles leaked onto every link 
 
 Not verified: behaviour under real production load with many concurrent workers (overshoot bound is reasoned,
 not measured).
+
+## 17. Phase 11 — Subscription billing with Stripe (in progress)
+
+Branch: `feature/phase-11-billing` (based on `feature/phase-10-plans-quotas`).
+
+**Goal:** organization owners choose, pay for and change their plan themselves. Payment happens on Stripe's hosted
+pages (Checkout and the customer portal), so no card data touches the platform. Stripe's view of a subscription
+sets the organization's subscription row from Phase 10, and enforcement keeps working unchanged. Billing stays off
+until `STRIPE_SECRET_KEY` is configured; without it, operators assign plans as in Phase 10.
+
+### 17.1 Decisions (2026-12-02)
+
+| Question          | Decision                                                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Payment provider  | Stripe (ADR-044)                                                                                                                                 |
+| Prices            | Set in the Stripe dashboard, referenced by price id in configuration; never in code. Placeholders: Team US$ 29 / month, Business US$ 299 / month |
+| Billing intervals | Monthly and annual                                                                                                                               |
+| Free trial        | 14 days of Team, once per organization, no card needed; canceled if no card is added by the end                                                  |
+| Failed payment    | 7 days' grace on the paid plan, then the Free plan's limits                                                                                      |
+| Cancellation      | The plan runs to the end of the paid period, then Free                                                                                           |
+| Currency          | USD                                                                                                                                              |
+
+### 17.2 Steps
+
+1. **Stripe adapter `@acra/billing-stripe`** (`scope:server`, `type:adapter`).
+   - A small typed `fetch` client, with no SDK: customers, Checkout Sessions, portal sessions and subscription
+     retrieval. The API version is pinned and the host fixed.
+   - Webhook signature verification (HMAC-SHA256 over `timestamp.payload`, 5-minute tolerance, constant-time
+     comparison).
+   - `STRIPE_*` and billing settings in `libs/configuration`.
+   - A fake Stripe server in `@acra/testing`.
+2. **Billing records.**
+   - The subscription row gains the Stripe customer, subscription and price ids, `cancel_at_period_end`,
+     `past_due_since` and `trial_used_at`.
+   - A `stripe_events` table records processed event ids, for replay protection and idempotency.
+   - Grace logic: PAST_DUE keeps the plan for `BILLING_GRACE_DAYS`, then Free limits apply.
+3. **Checkout and portal (API).** Owners only:
+   - `POST /v1/organizations/:id/billing/checkout { plan, interval }` returns a Stripe Checkout URL. Customer
+     created on first use; organization id in metadata; trial when eligible.
+   - `POST /v1/organizations/:id/billing/portal` returns a customer-portal URL.
+   - Return URLs are built from `DASHBOARD_PUBLIC_URL` only.
+4. **Webhook intake and sync.** `POST /api/webhooks/stripe`:
+   - The signature is verified over the raw body, and duplicate event ids are ignored.
+   - Each relevant event **triggers a fresh retrieval of the subscription** from Stripe, which is then applied.
+     Out-of-order or replayed events therefore cannot regress the state.
+   - Price id → plan and Stripe status → subscription status mapping; the period comes from the subscription
+     items. Audited.
+5. **Dashboard.**
+   - The "Plan and limits" page offers plans with monthly or annual billing, a trial badge, "Manage billing",
+     and past-due and cancellation notices.
+   - Return pages for success and cancel.
+   - Only owners see billing actions.
+6. **Live verification** with a Stripe test-mode account through a tunnel: checkout with a test card, trial,
+   upgrade, cancellation and a failed payment.
+7. **Docs.** ADR-044, SECURITY.md, DEPLOYMENT.md (Stripe setup), OPERATIONS.md (billing runbook and alerts),
+   API_DESIGN.md, DATABASE_DESIGN.md.
+
+### 17.3 Acceptance criteria
+
+- `pnpm check` and `pnpm test:integration` pass for all projects.
+- No card data is handled by the platform; Stripe secrets never reach the browser, logs or the database.
+- Webhooks with a missing, wrong, re-serialised or stale signature are refused; replays are ignored.
+- Applying the same subscription state twice, or events out of order, gives the same result (tests).
+- With billing unconfigured, behaviour is unchanged from Phase 10 (operator-assigned plans).
+- Only owners can start checkout or open the portal; other roles and other tenants are refused.
+- A live test-mode run covers checkout, trial, upgrade, cancellation and a failed payment.
+
+### 17.4 Out of scope for Phase 11
+
+- Usage-based billing or overage charges. Limits stay hard caps.
+- Invoices rendered by the platform (Stripe's portal provides them).
+- Sales tax and VAT calculation (Stripe Tax can be enabled in Stripe without code changes).
+- Coupons and promotions beyond what Stripe Checkout offers by configuration.
+
+### 17.5 Progress
+
+| Step                       | Status |
+| -------------------------- | ------ |
+| 1. Stripe adapter          | 🚧     |
+| 2. Billing records         | —      |
+| 3. Checkout and portal     | —      |
+| 4. Webhook intake and sync | —      |
+| 5. Dashboard               | —      |
+| 6. Live verification       | —      |
+| 7. Docs                    | —      |

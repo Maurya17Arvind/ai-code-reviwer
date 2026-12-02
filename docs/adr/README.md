@@ -48,3 +48,4 @@ A _Proposed_ ADR describes a decision for a future phase; it becomes _Accepted_ 
 | [041](./041-self-service-signup.md)                            | Self-service sign-up, verified address, no enumeration        | Accepted (Phase 9)                                          |
 | [042](./042-invitations-with-consent.md)                       | Organization invitations that the invitee accepts             | Accepted (Phase 9)                                          |
 | [043](./043-plans-and-entitlements.md)                         | Plans and entitlements as code, enforced at the point of work | Accepted (Phase 10)                                         |
+| [044](./044-stripe-billing.md)                                 | Stripe billing: hosted pages, fetch-then-apply webhooks       | Proposed (Phase 11)                                         |
