@@ -17,6 +17,9 @@
  * Dashboard sign-in (Phase 7): users-create adds a user (first sign-in on a fresh install);
  * users-setup-link prints a single-use password setup link;
  * users-set-password sets a password read from ACRA_NEW_PASSWORD (never from argv).
+ *
+ * Plans (Phase 10, ADR-043): plans-assign sets an organization's plan (audited, the platform as actor);
+ * plans-show prints the plan, period and usage. Billing takes over plan changes in Phase 11.
  */
 import 'reflect-metadata';
 import {
@@ -57,6 +60,8 @@ import { connectGitHubInstallation } from './admin/connect-github';
 import { connectGitLabProject } from './admin/connect-gitlab';
 import { SETUP_LINK_TTL_MS } from './app/auth/auth.service';
 import { hashPassword } from './app/auth/password';
+import { PLAN_IDS } from '@acra/entitlements';
+import { assignPlan, formatPlan, type PlansAdminDeps, showPlan, SUBSCRIPTION_STATUSES } from './admin/plans-admin';
 
 /** Repository limit of an organization's plan for operator commands (PLANS_ENFORCED from the environment). */
 function repositoryLimitFor(prisma: PrismaClient) {
@@ -342,6 +347,47 @@ async function withAuthStore<T>(action: (store: AuthStore, env: z.infer<typeof U
     await prisma.$disconnect();
   }
 }
+
+/** Opens the plan dependencies for one admin command (PLANS_ENFORCED from the environment). */
+async function withPlansDeps<T>(action: (deps: PlansAdminDeps) => Promise<T>): Promise<T> {
+  loadDotEnvFile();
+  const env = loadEnv(z.object({ DATABASE_URL: z.string().min(1) }).extend(PlansEnvSchema.shape));
+  const prisma = createPrismaClient({ databaseUrl: env.DATABASE_URL, poolMax: 2 });
+  try {
+    return await action({
+      connections: new ConnectionStore(prisma),
+      plans: new PlanStore(prisma),
+      enforced: env.PLANS_ENFORCED,
+    });
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+program
+  .command('plans-assign')
+  .description("set an organization's plan (until billing exists; audited)")
+  .requiredOption('--org <slug>', 'organization slug')
+  .addOption(new Option('--plan <plan>', 'plan id').choices([...PLAN_IDS]).makeOptionMandatory())
+  .addOption(
+    new Option('--status <status>', 'subscription status').choices([...SUBSCRIPTION_STATUSES]).default('ACTIVE'),
+  )
+  .action(async (o: { org: string; plan: string; status: string }) => {
+    const { subscription, notes } = await withPlansDeps((deps) =>
+      assignPlan(deps, { slug: o.org, plan: o.plan, status: o.status }),
+    );
+    out(`Organization ${o.org} is now on the ${subscription.plan} plan (${subscription.status}).`);
+    for (const note of notes) out(`Note: ${note}`);
+  });
+
+program
+  .command('plans-show')
+  .description("show an organization's plan, period and usage")
+  .requiredOption('--org <slug>', 'organization slug')
+  .action(async (o: { org: string }) => {
+    const snapshot = await withPlansDeps((deps) => showPlan(deps, o.org));
+    for (const line of formatPlan(o.org, snapshot)) out(line);
+  });
 
 program
   .command('users-create')
