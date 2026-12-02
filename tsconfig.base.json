@@ -34,6 +34,7 @@
       "@acra/observability": ["./libs/observability/src/index.ts"],
       "@acra/mail": ["./libs/mail/src/index.ts"],
       "@acra/entitlements": ["./libs/entitlements/src/index.ts"],
+      "@acra/billing-stripe": ["./libs/billing/stripe/src/index.ts"],
       "@acra/git-providers-core": ["./libs/git-providers/core/src/index.ts"],
       "@acra/git-providers-github": ["./libs/git-providers/github/src/index.ts"],
       "@acra/git-providers-gitlab": ["./libs/git-providers/gitlab/src/index.ts"],

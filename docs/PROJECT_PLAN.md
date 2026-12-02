@@ -1018,12 +1018,12 @@ until `STRIPE_SECRET_KEY` is configured; without it, operators assign plans as i
 
 ### 17.5 Progress
 
-| Step                       | Status |
-| -------------------------- | ------ |
-| 1. Stripe adapter          | 🚧     |
-| 2. Billing records         | —      |
-| 3. Checkout and portal     | —      |
-| 4. Webhook intake and sync | —      |
-| 5. Dashboard               | —      |
-| 6. Live verification       | —      |
-| 7. Docs                    | —      |
+| Step                       | Status                                                                                                                                                                                                                       |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Stripe adapter          | ✅ `@acra/billing-stripe`: fetch client pinned to `2025-03-31.basil` (customers, Checkout, portal, subscriptions), webhook signature verification, price/status mapping; `STRIPE_*`/`BILLING_*` settings; fake Stripe server |
+| 2. Billing records         | —                                                                                                                                                                                                                            |
+| 3. Checkout and portal     | —                                                                                                                                                                                                                            |
+| 4. Webhook intake and sync | —                                                                                                                                                                                                                            |
+| 5. Dashboard               | —                                                                                                                                                                                                                            |
+| 6. Live verification       | —                                                                                                                                                                                                                            |
+| 7. Docs                    | —                                                                                                                                                                                                                            |
