@@ -68,7 +68,9 @@ The GitHub App webhook (one URL for all installations, see [GITHUB.md](./GITHUB.
 All `/api/v1` routes need a session cookie unless noted, and every non-GET request needs `X-CSRF-Token`. Tenant routes
 live under `/api/v1/organizations/:orgId` and are checked against membership: non-members get 404, and members below
 the route's minimum role get 403. Request and response bodies are the Zod contracts in `@acra/shared-contracts`.
-Lists use keyset pagination (`?limit=1–100&cursor=`) and return `{ items, nextCursor }`. Responses carry
+Lists use keyset pagination (`?limit=1–100&cursor=`) and return `{ items, nextCursor }`. With plans enforced (Phase 10),
+writes over a plan limit answer **402** with a message naming the limit; a write that loses a concurrent
+transaction answers **409** and can be retried. Responses carry
 `Cache-Control: no-store`.
 
 | Method & path                                                                             | Min role       | Purpose                                                                                                                                                                                                |
@@ -90,6 +92,7 @@ Lists use keyset pagination (`?limit=1–100&cursor=`) and return `{ items, next
 | `GET /:orgId/members`                                                                     | VIEWER         | Members with role, invitation state and last sign-in                                                                                                                                                   |
 | `PATCH` / `DELETE /:orgId/members/:memberId`                                              | ADMIN          | Changes the role or removes the member. Never your own membership, owners only by owners, the last OWNER stays.                                                                                        |
 | `POST /:orgId/members/:memberId/setup-link`                                               | ADMIN          | Setup link for a member created before Phase 9 who never set a password (ADR-035 restrictions)                                                                                                         |
+| `GET /:orgId/plan`                                                                        | VIEWER         | Plan, status, period, fix-proposal entitlement and usage against every limit (ADR-043); unlimited values are `null`                                                                                    |
 | `GET /:orgId/invitations`                                                                 | ADMIN          | Pending invitations (ADR-042)                                                                                                                                                                          |
 | `POST /:orgId/invitations`                                                                | ADMIN          | Invites `{ email, role }`. E-mailed when mail is on; otherwise the response has a link shown once. Only OWNERs invite OWNER. 409 for a member, 429 over 50/day per organization or 100/day per inviter |
 | `POST /:orgId/invitations/:id/resend` · `DELETE /:orgId/invitations/:id`                  | ADMIN          | Resend (new link, the old one stops working) · revoke                                                                                                                                                  |

@@ -1,6 +1,6 @@
 # Project Plan — AI Code Review Agent
 
-> Status: **Phase 9 complete (2026-12-01). Phase 10 in progress (§16). SaaS roadmap in §14.** Last updated: 2026-12-01.
+> Status: **Phase 10 complete (2026-12-02). SaaS roadmap (Phases 11–15) in §14; Phase 11 (billing) next.** Last updated: 2026-12-02.
 > Results: Phase 1 in [§6](#6-phase-1-results-2026-11-23), Phase 2 in [§7](#7-phase-2-results-2026-11-23), Phase 3 in [§8](#8-phase-3-results-2026-11-23), Phase 4 in [§9](#9-phase-4-results-2026-11-23), Phase 5 in [§10](#10-phase-5-results-2026-11-23), Phase 6 in [§11](#11-phase-6-results-2026-11-24), Phase 7 in [§12](#12-phase-7-results-2026-11-24), Phase 8 in [§13](#13-phase-8-results-2026-11-24).
 
 ## 1. Phase overview
@@ -17,7 +17,7 @@
 | 7     | Angular dashboard (feature build-out)              | ✅ Complete (2026-11-24)    |
 | 8     | Production readiness                               | ✅ Complete (2026-11-24)    |
 | 9     | SaaS: self-service accounts and transactional mail | ✅ Complete (2026-12-01)    |
-| 10    | SaaS: plans, entitlements and usage quotas         | 🚧 In progress (§16)        |
+| 10    | SaaS: plans, entitlements and usage quotas         | ✅ Complete (2026-12-02)    |
 | 11    | SaaS: subscription billing                         | Planned (§14)               |
 | 12    | SaaS: self-service provider and AI-key onboarding  | Planned (§14)               |
 | 13    | SaaS: identity hardening (SSO, MFA, API tokens)    | Planned (§14)               |
@@ -838,7 +838,7 @@ password, invitation link page, Invitations page with header count, Members page
 
 Not verified: delivery through a real mail provider (SPF/DKIM/DMARC), and the Docker images (built in CI).
 
-## 16. Phase 10 — Plans, entitlements and usage quotas (in progress)
+## 16. Phase 10 — Plans, entitlements and usage quotas (complete 2026-12-02)
 
 Branch: `feature/phase-10-plans-quotas` (based on `feature/phase-9-saas-accounts`).
 
@@ -919,4 +919,26 @@ such requests failed with 500. `isSerializationConflict` now recognises both for
 | 4. Enforcement points  | ✅ Worker skips over-quota / over-budget reviews before any model call (audited, `acra_plan_limit_hits_total`); fix proposals need the entitlement; exact repository and member limits in serializable transactions (402); auto-registered repositories over the limit stay inactive |
 | 5. API and dashboard   | ✅ `GET /v1/organizations/:id/plan` (VIEWER+); "Plan and limits" page with usage bars and states; notice on every organization page at 80 % and at a limit; checked in a browser                                                                                                     |
 | 6. Operator CLI        | ✅ `admin.js plans-assign --org --plan [--status]` and `plans-show --org` (audited, platform as actor; note when plans are not enforced); smoke-tested against the test database                                                                                                     |
-| 7. Docs                | —                                                                                                                                                                                                                                                                                    |
+| 7. Docs                | ✅ ADR-043 accepted; SECURITY §2i, DEPLOYMENT, OPERATIONS (metric, alert, runbook), API_DESIGN (402/409), DATABASE_DESIGN, ARCHITECTURE, LOCAL_DEVELOPMENT                                                                                                                           |
+
+### 16.6 Verification (2026-12-02)
+
+| Acceptance criterion                                       | Result                                                                                                                                                            |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm check` and `pnpm test:integration` pass              | ✅ 30 projects; 494 unit tests (1 skipped, Windows symlink); 317 integration tests, run uncached                                                                  |
+| Unchanged with `PLANS_ENFORCED=false`                      | ✅ Every existing suite runs with enforcement off and passes unchanged; a dedicated suite runs the API with it on                                                 |
+| Each enforcement point tested at, below and over its limit | ✅ Worker gate (unit, including retries), repository activation and auto-registration, invitations and acceptance (PostgreSQL), HTTP 402 end to end               |
+| Usage shown equals usage enforced                          | ✅ One `PlanStore` query set for both; the API test checks the endpoint's numbers against the limits it just enforced                                             |
+| Concurrency bounded and documented                         | ✅ Parallel activations never exceed the limit (serializable transactions; losers retry with 409). Review/spend overshoot bounded by concurrent reviews (ADR-043) |
+| Refusals never leak other tenants' data; server-side only  | ✅ Messages name the caller's own limit; the plan route is in the tenant route matrix                                                                             |
+| Migration matches the schema                               | ✅ `prisma migrate diff` from the test database to the schema is empty                                                                                            |
+
+Browser check: the "Plan and limits" page and the organization notice with a seeded Free organization (2/2
+repositories, 42/50 reviews, US$ 1.85 of 5.00). Operator CLI smoke-tested (`plans-show`, `plans-assign`,
+refusals with exit code 1).
+
+Found and fixed along the way: driver-adapter serialization conflicts answered 500 instead of 409 (Phase 7
+code), and the organization layout's sidebar link styles leaked onto every link it renders.
+
+Not verified: behaviour under real production load with many concurrent workers (overshoot bound is reasoned,
+not measured).

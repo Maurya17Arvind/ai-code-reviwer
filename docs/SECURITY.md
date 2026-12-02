@@ -230,6 +230,34 @@ Accepted residual risks (Phase 9):
   jobs with an audited `mail.skipped` (reason `mail_disabled`) rather than failing.
 - **No CAPTCHA.** Sign-up abuse is bounded by rate limits and verification only.
 
+## 2i. Phase 10: plans, entitlements and usage quotas (2026-12-02)
+
+Limits protect the platform's costs and the fairness between tenants. They are enforced on the server only; the
+dashboard just displays them.
+
+| Control                                                                                                                                                          | Where                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Plans are code (`@acra/entitlements`); a missing, unknown or canceled plan falls back to Free, never to unlimited. Plan ids are also a database CHECK            | ADR-043, `organization_subscriptions`                     |
+| The worker checks the review quota and AI budget **before** any model or Git provider call; over a limit nothing leaves the platform                             | `MergeRequestReviewService`                               |
+| Repository and member limits are checked inside the serializable transaction of the write; concurrent writes cannot pass them (tested with parallel activations) | `OrganizationStore`, `ConnectionStore`, `InvitationStore` |
+| Repositories registered automatically by GitHub/GitLab over the limit are stored inactive instead of failing the webhook                                         | `ConnectionStore.registerWithinLimit`                     |
+| Refusals are 402 with a message about the caller's own organization only; plan changes and limit hits are audited                                                | `plan.assigned`, `plan.limit_reached`                     |
+| Serialization conflicts from the PostgreSQL driver adapter now answer 409 (retry) instead of 500                                                                 | `isSerializationConflict`                                 |
+| `PLANS_ENFORCED` is one value for API and worker in production compose                                                                                           | `docker-compose.prod.yml`                                 |
+
+Accepted residual risks (Phase 10):
+
+- **Quota overshoot by concurrency.** Reviews already running when a quota is reached finish, and parallel
+  workers can overshoot the review quota or AI budget by at most the number of reviews running at once.
+- **AI spend is an estimate**, from token counts and configured prices. Unpriced models (for example a local
+  Ollama) add nothing to the budget; the review quota still applies to them.
+- **Lower plans keep existing data.** After a downgrade, repositories and members above the new limits stay; only
+  new activations, invitations and acceptances are refused.
+- **Operators bypass limits.** `admin.js members-add` and direct database access are platform actions and are
+  not limited.
+- **Development configuration.** Outside production compose, API and worker read `PLANS_ENFORCED` separately and
+  can disagree.
+
 ### Development-only relaxations (must not reach production)
 
 - `acra_app` has `CREATEDB` so `prisma migrate dev` can create a shadow database. Production roles: no `CREATEDB`; migrations via `migrate deploy`.
@@ -245,6 +273,7 @@ Accepted residual risks (Phase 9):
 | AuthN/AuthZ and CSRF for cookie sessions (Phase 7); global rate limiting (Phase 8, own Redis limiter)        | done  |
 | Dependency scanning, container hardening, RLS evaluation, security audit                                     | 8     |
 | Self-service accounts: e-mail verification, self-service reset, invitations with consent (§2h)               | 9     |
+| Plans, entitlements and usage quotas (§2i)                                                                   | 10    |
 | MFA, SSO, session management, scoped API tokens                                                              | 13    |
 | Cleanup of stale unverified accounts, data export and deletion, RLS re-evaluation                            | 14    |
 

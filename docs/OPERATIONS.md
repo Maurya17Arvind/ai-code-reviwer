@@ -15,23 +15,25 @@
 | `acra_approval_executions_total{status}`               | worker | approved writes executed or failed                   |
 | `acra_maintenance_actions_total{action}`               | worker | recovered stuck reviews, expired approvals           |
 | `acra_mail_messages_total{purpose,outcome}`            | worker | mail sent / skipped / retry / failed (Phase 9)       |
+| `acra_plan_limit_hits_total{limit}`                    | worker | reviews stopped by the review quota or AI budget     |
 | `acra_process_*`                                       | both   | memory and uptime                                    |
 
 ## 2. Recommended alerts
 
-| Alert                   | Condition (example)                                                                             | First steps                                                |
-| ----------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| API errors              | `rate(acra_http_requests_total{status=~"5.."}[5m]) / rate(acra_http_requests_total[5m]) > 0.02` | API logs by `requestId`; readiness probe                   |
-| Review backlog          | `acra_queue_jobs{queue="reviews",state="waiting"} > 20` for 15 min                              | Worker running? Scale workers; provider latency            |
-| AI provider failing     | `increase(acra_ai_executions_total{status="failed"}[30m]) > 5`                                  | Check `error_kind`: quota, timeout, unavailable            |
-| Credit exhausted        | `increase(acra_ai_executions_total{error_kind="quota_exceeded"}[1h]) > 0`                       | Add provider credit or disable it in the policy            |
-| Stuck reviews recovered | `increase(acra_maintenance_actions_total{action="stuckReviewsFailed"}[1h]) > 0`                 | Worker crashes or OOM kills; check worker logs             |
-| Readiness failing       | API or worker `/health/ready` ≠ 200 for 2 min                                                   | PostgreSQL / Redis reachability                            |
-| Rate limiting spikes    | `rate(acra_http_requests_total{status="429"}[5m])` well above normal                            | Attack or misconfigured `TRUST_PROXY_HOPS`                 |
-| Mail failing            | `increase(acra_mail_messages_total{outcome="failed"}[30m]) > 0`                                 | Audit `mail.failed` reason; SMTP credentials, relay status |
-| Mail retrying           | `increase(acra_mail_messages_total{outcome="retry"}[15m]) > 10`                                 | Relay reachable? TLS required but not offered?             |
-| Mail queue backlog      | `acra_queue_jobs{queue="mail",state="waiting"} > 50` for 10 min                                 | Worker running? Relay throttling?                          |
-| Mail dropped            | `increase(acra_mail_messages_total{outcome="skipped"}[1h]) > 0` with reason `mail_disabled`     | `MAIL_ENABLED` on the API but no SMTP on the worker        |
+| Alert                   | Condition (example)                                                                             | First steps                                                                      |
+| ----------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| API errors              | `rate(acra_http_requests_total{status=~"5.."}[5m]) / rate(acra_http_requests_total[5m]) > 0.02` | API logs by `requestId`; readiness probe                                         |
+| Review backlog          | `acra_queue_jobs{queue="reviews",state="waiting"} > 20` for 15 min                              | Worker running? Scale workers; provider latency                                  |
+| AI provider failing     | `increase(acra_ai_executions_total{status="failed"}[30m]) > 5`                                  | Check `error_kind`: quota, timeout, unavailable                                  |
+| Credit exhausted        | `increase(acra_ai_executions_total{error_kind="quota_exceeded"}[1h]) > 0`                       | Add provider credit or disable it in the policy                                  |
+| Stuck reviews recovered | `increase(acra_maintenance_actions_total{action="stuckReviewsFailed"}[1h]) > 0`                 | Worker crashes or OOM kills; check worker logs                                   |
+| Readiness failing       | API or worker `/health/ready` ≠ 200 for 2 min                                                   | PostgreSQL / Redis reachability                                                  |
+| Rate limiting spikes    | `rate(acra_http_requests_total{status="429"}[5m])` well above normal                            | Attack or misconfigured `TRUST_PROXY_HOPS`                                       |
+| Mail failing            | `increase(acra_mail_messages_total{outcome="failed"}[30m]) > 0`                                 | Audit `mail.failed` reason; SMTP credentials, relay status                       |
+| Mail retrying           | `increase(acra_mail_messages_total{outcome="retry"}[15m]) > 10`                                 | Relay reachable? TLS required but not offered?                                   |
+| Mail queue backlog      | `acra_queue_jobs{queue="mail",state="waiting"} > 50` for 10 min                                 | Worker running? Relay throttling?                                                |
+| Mail dropped            | `increase(acra_mail_messages_total{outcome="skipped"}[1h]) > 0` with reason `mail_disabled`     | `MAIL_ENABLED` on the API but no SMTP on the worker                              |
+| Plan limits hit         | `increase(acra_plan_limit_hits_total[1h]) > 0`                                                  | Expected for Free plans; check `plans-show`; upgrade or wait for the next period |
 
 ## 3. Common situations
 
@@ -76,6 +78,14 @@ identities are platform-wide (SECURITY.md §2g).
 4. Reset and sign-up requests over the per-address budget are dropped silently by design
    (`auth.password_reset_throttled`).
 
+**An organization hit a plan limit** (Phase 10, ADR-043)
+
+`admin.js plans-show --org <slug>` prints the plan, the period and usage against every limit, exactly as the
+dashboard's "Plan and limits" page shows them. Reviews over the quota or budget are skipped with the reason in
+the review list and a `plan.limit_reached` audit entry. Until billing exists (Phase 11), change the plan with
+`admin.js plans-assign --org <slug> --plan team` (audited). Repositories that were registered inactive over the
+limit must then be activated in the dashboard.
+
 **Someone needs to join an organization**
 
 An admin invites them from Members (ADR-042). They join only when they accept. Invitations expire after 72
@@ -97,6 +107,8 @@ account 100 across its organizations; operators can still add a member directly 
 - Expired or revoked sessions and used or expired setup links are deleted 7 days after expiry.
 - Invitations are kept with their outcome (accepted, declined, revoked or expired) for the audit trail.
 - Accounts created by sign-up that never confirmed their address are kept for now (cleanup: Phase 14).
+- Usage is measured from review sessions and model executions, so keeping them is also what makes quotas
+  accurate.
 - Review sessions, findings, executions and fixes are kept; delete per organization only with a
   deliberate, audited operator procedure (not provided yet).
 

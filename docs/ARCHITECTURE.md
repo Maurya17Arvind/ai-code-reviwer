@@ -67,7 +67,8 @@ libs/
 ├── fix-engine/           ✅ Phase 6 — fix prompt + schema, deterministic validation, unified diff, protected paths
 ├── sandbox/              ✅ Phase 6 — allowlisted validation commands (argv, scrubbed env, time/output limits)
 ├── observability/        ✅ Phase 8 — dependency-free Prometheus metrics
-└── mail/                 ✅ Phase 9 — Mailer port, SMTP adapter (nodemailer), escaped templates (ADR-040)
+├── mail/                 ✅ Phase 9 — Mailer port, SMTP adapter (nodemailer), escaped templates (ADR-040)
+└── entitlements/         ✅ Phase 10 — plan catalogue, periods, limit statuses (ADR-043), pure
 
 tools/testing/            ✅ `@acra/testing` — integration-test config, TempGitRepo, fake GitLab/GitHub/SMTP servers (test-only)
 ```

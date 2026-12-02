@@ -51,6 +51,16 @@ $env:ACRA_NEW_PASSWORD = 'a long passphrase'; node dist/apps/api/admin.js users-
 Sign in at http://localhost:4300 and create an organization, which makes you its owner. Invite teammates from
 **Members**: they join when they accept the invitation.
 
+### Plans and limits in development (Phase 10)
+
+`PLANS_ENFORCED=false` in `.env.example` keeps every organization unlimited. To try limits, set it to `true`,
+restart the API and worker, and assign plans with the operator CLI:
+
+```powershell
+node dist/apps/api/admin.js plans-show --org acme
+node dist/apps/api/admin.js plans-assign --org acme --plan team
+```
+
 ### E-mail in development (Phase 9)
 
 `.env.example` sends all mail to the **Mailpit** container: nothing reaches real inboxes. Open the inbox at

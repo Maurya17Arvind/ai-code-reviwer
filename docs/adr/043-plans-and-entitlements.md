@@ -1,6 +1,6 @@
 # ADR-043: Plans and entitlements as code, enforced where the work happens
 
-**Status:** Proposed (Phase 10) · 2026-12-01
+**Status:** Accepted (Phase 10) · 2026-12-01
 
 ## Context
 

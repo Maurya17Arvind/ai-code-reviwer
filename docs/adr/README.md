@@ -47,4 +47,4 @@ A _Proposed_ ADR describes a decision for a future phase; it becomes _Accepted_ 
 | [040](./040-transactional-mail.md)                             | Transactional mail over SMTP, tokens minted by the worker     | Accepted (Phase 9)                                          |
 | [041](./041-self-service-signup.md)                            | Self-service sign-up, verified address, no enumeration        | Accepted (Phase 9)                                          |
 | [042](./042-invitations-with-consent.md)                       | Organization invitations that the invitee accepts             | Accepted (Phase 9)                                          |
-| [043](./043-plans-and-entitlements.md)                         | Plans and entitlements as code, enforced at the point of work | Proposed (Phase 10)                                         |
+| [043](./043-plans-and-entitlements.md)                         | Plans and entitlements as code, enforced at the point of work | Accepted (Phase 10)                                         |

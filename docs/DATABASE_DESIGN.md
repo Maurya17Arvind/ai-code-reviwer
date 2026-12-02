@@ -98,6 +98,15 @@ Sessions and setup links store only hashes. Platform-level identity events go to
 Invitation state changes are compare-and-set on "still pending" (ADR-042). Membership rows are created only when
 an invitation is accepted (or by an operator).
 
+## 2g. Implemented in Phase 10 (`phase10_subscriptions`)
+
+| Table                        | Key columns                                                                                                                              | Constraints / indexes                                                                                                   |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `organization_subscriptions` | PK `organization_id`; `plan`, `status` (ACTIVE, TRIALING, PAST_DUE, CANCELED), `current_period_start`/`_end`, `source`, `assigned_by_id` | CHECK plan in (free, team, business); CHECK source in (operator, billing); CHECK period complete or absent, start < end |
+
+Usage is not stored: it is measured from `repositories`, `organization_members`, `organization_invitations`,
+`review_sessions` and `model_executions` with the existing `(organization_id, …)` indexes (ADR-043).
+
 ## 3. Target model (added in the phase that uses it)
 
 > Review tables moved from Phase 3 to Phase 4 (ADR-025): in Phase 3 only the local CLI runs reviews, and it stores

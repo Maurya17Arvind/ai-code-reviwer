@@ -57,6 +57,7 @@ with a list of problems; values are never echoed. See `.env.production.example`,
 | `MAIL_REQUIRE_TLS`                                | worker      | Keep `true`: messages carry single-use sign-in links                                                                                        |
 | `MAIL_ENABLED`                                    | api         | Derived in compose from `MAIL_SMTP_URL`; offers self-service reset and e-mailed invitations. The API holds no SMTP credentials              |
 | `SIGNUP_ENABLED`                                  | api         | Self-service sign-up (ADR-041). Needs mail; the API refuses to start otherwise. Default `false`                                             |
+| `PLANS_ENFORCED`                                  | api, worker | Plans and quotas (ADR-043). `false` (default) = every organization unlimited; one value for both in compose                                 |
 
 Secrets (`CREDENTIALS_MASTER_KEY`, provider keys, `GITHUB_APP_PRIVATE_KEY`, database and Redis
 passwords) belong in a secret manager and are injected at runtime. Images contain no `.env` files
@@ -118,3 +119,4 @@ Recommended alerts are listed in [OPERATIONS.md](./OPERATIONS.md).
 - [ ] Mail: SPF, DKIM and DMARC for the sending domain; `MAIL_REQUIRE_TLS=true`; SMTP credentials in the secret
       manager; a test reset delivered.
 - [ ] Decide on `SIGNUP_ENABLED`: off keeps accounts invitation-only.
+- [ ] Decide on `PLANS_ENFORCED`: on for a SaaS (assign plans with `admin.js plans-assign`), off for self-hosted use.
